@@ -245,14 +245,41 @@ const angleLerp = (from, to, t) => {
 };
 
 // Shared, frame-by-frame state. Each actor writes its own entry in useFrame and reads the others, so the
-// person, the robot, the cat and the desk props can react to each other without React re-renders.
+// person, the cat and the desk props can react to each other without React re-renders.
 const actors = {
   cat: { sleeping: false, napLeft: 0, petting: false, position: new THREE.Vector3() },
   human: { mugInHand: false, mouse: new THREE.Vector2(), atDesk: true, head: new THREE.Vector3(-1.82, 1.7, -0.47) },
-  robot: { position: new THREE.Vector3(0.6, 1.5, 1.6), helping: false },
 };
 
 export {
   palette, seeded, makeCanvasTexture, woodAlong, woodAcross, shingleMap, brickMap, plasterMap, fabricMap,
   Block, Book, RoomContext, useRoom, Interactive, Mug, angleLerp, actors,
 };
+
+// Soft contact shadow for the low quality tier, where real shadow maps are switched off. One textured quad.
+let blobMap = null;
+function blobTexture() {
+  if (blobMap || typeof document === 'undefined') return blobMap;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  const gradient = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gradient.addColorStop(0, 'rgba(30,24,20,0.5)');
+  gradient.addColorStop(0.6, 'rgba(30,24,20,0.18)');
+  gradient.addColorStop(1, 'rgba(30,24,20,0)');
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, 64, 64);
+  blobMap = new THREE.CanvasTexture(canvas);
+  return blobMap;
+}
+
+export function BlobShadow({ size = 0.8, y = 0.004, ...props }) {
+  const { quality } = useRoom();
+  if (quality !== 'low') return null;
+  return (
+    <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, y, 0]} renderOrder={1} {...props}>
+      <planeGeometry args={[size, size]} />
+      <meshBasicMaterial map={blobTexture()} transparent depthWrite={false} />
+    </mesh>
+  );
+}

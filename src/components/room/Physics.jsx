@@ -48,25 +48,20 @@ function RoomColliders() {
   );
 }
 
-// He and the robot push toys out of the way as they move around.
+// He pushes toys out of the way as he moves around.
 function ActorPushers() {
   const human = useRef();
-  const robot = useRef();
   const target = useMemo(() => new THREE.Vector3(), []);
   useFrame(() => {
     if (human.current) {
       target.set(actors.human.head.x, 0.35, actors.human.head.z);
       human.current.setNextKinematicTranslation(toWorld(target, scratchA));
     }
-    if (robot.current) robot.current.setNextKinematicTranslation(toWorld(actors.robot.position, scratchA));
   });
   return (
     <>
       <RigidBody ref={human} type="kinematicPosition" colliders={false} position={[-1.8, 0.35, -0.36]}>
         <BallCollider args={[0.2]} />
-      </RigidBody>
-      <RigidBody ref={robot} type="kinematicPosition" colliders={false} position={[2.25, 0.5, 1.8]}>
-        <BallCollider args={[0.18]} />
       </RigidBody>
     </>
   );
@@ -123,47 +118,6 @@ function PlushBody() {
   );
 }
 
-function beachBallTexture() {
-  return makeCanvasTexture('beachball', 256, 128, (context, w, h) => {
-    const colors = ['#f2efe8', '#e0553f', '#f2efe8', '#2f7fd0', '#f2efe8', '#f2c14b'];
-    colors.forEach((color, index) => {
-      context.fillStyle = color;
-      context.fillRect((index / colors.length) * w, 0, w / colors.length + 1, h);
-    });
-    context.fillStyle = '#f7f4ee';
-    context.fillRect(0, 0, w, h * 0.07);
-    context.fillRect(0, h * 0.93, w, h * 0.07);
-  });
-}
-
-function BeachBall() {
-  const body = useRef();
-  useHome(body, BALL_HOME, (p) => p.y < 0.3 && Math.abs(p.x) < 2.9 && Math.abs(p.z) < 2.9);
-  const map = useMemo(() => beachBallTexture(), []);
-  const kick = () => {
-    const rb = body.current;
-    if (!rb) return;
-    const m = rb.mass();
-    // Kick it away from the viewer (toward the back of the room), converted from room to world directions.
-    const dir = scratchA.set(random(0.8), 0, -(1 + Math.random())).normalize();
-    if (frame.current) dir.transformDirection(frame.current.matrixWorld);
-    rb.applyImpulse({ x: dir.x * 2.4 * m, y: 2.4 * m, z: dir.z * 2.4 * m }, true);
-    rb.applyTorqueImpulse({ x: random(0.01), y: random(0.01), z: random(0.01) }, true);
-  };
-  return (
-    <RigidBody ref={body} colliders={false} position={BALL_HOME.toArray()} restitution={0.72} friction={0.6} linearDamping={0.25} angularDamping={0.35}>
-      <BallCollider args={[0.16]} density={18} />
-      <Interactive label="Beach ball · kick" onSelect={kick} labelOffset={[0, 0.35, 0]}>
-        <mesh castShadow receiveShadow>
-          <sphereGeometry args={[0.16, 40, 24]} />
-          <meshPhysicalMaterial map={map} roughness={0.35} clearcoat={0.6} clearcoatRoughness={0.25} />
-        </mesh>
-      </Interactive>
-    </RigidBody>
-  );
-}
-
-// One material per face with the right number of pips (opposite faces add up to seven).
 function useDiceMaterials() {
   return useMemo(() => {
     const spots = {
@@ -221,7 +175,6 @@ export default function PhysicsToys() {
       <RoomColliders />
       <ActorPushers />
       <PlushBody />
-      <BeachBall />
       {DICE_HOME.map((home, index) => <Die key={index} home={home} index={index} materials={materials} />)}
     </Physics>
   );

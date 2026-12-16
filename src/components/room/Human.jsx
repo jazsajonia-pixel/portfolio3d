@@ -5,41 +5,48 @@ import { useFrame } from '@react-three/fiber';
 import { Html, useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
-import { Interactive, Mug, actors, angleLerp, clamp01, smooth, useRoom } from './core';
+import { BlobShadow, Interactive, Mug, actors, angleLerp, clamp01, smooth, useRoom } from './core';
 import { MODEL } from './models';
 import { BED_SIT, CAT_SPOT } from './Bedroom';
-import { RIG_MASK_ARM_L, createHumanRig } from './humanRig';
+import { createHumanRig } from './humanRig';
 
 // The desk and the things the person touches (room space; the desk group sits at DESK_ORIGIN).
 export const DESK_TOP = 0.76;
 export const DESK_ORIGIN = new THREE.Vector3(-2.58, 0, -0.3);
 export const MOUSE_HOME = [0.32, 0.992, -0.46];
 export const MUG_HOME = [0.36, 0.99, 0.42];
+// The mug rests with its handle toward the sitter's left hand (+z in room space), so picking it up needs no spin.
+export const MUG_REST_YAW = -Math.PI / 2;
+const MUG_HANDLE = 0.058; // centre → handle grip, see core Mug
 
-export const DESK_SIT = new THREE.Vector3(-1.78, 0, -0.36);
+export const DESK_SIT = new THREE.Vector3(-1.8, 0, -0.36);
 const DESK_STAND = new THREE.Vector3(-1.45, 0, -0.36);
 const DESK_YAW = -Math.PI / 2;
 const BED_APPROACH = new THREE.Vector3(BED_SIT.x, 0, -0.42);
-const WINDOW_SPOT = new THREE.Vector3(-2.2, 0, 1.85);
-const HUB = new THREE.Vector3(-1.25, 0, 0.32);
+const WINDOW_SPOT = new THREE.Vector3(-2.12, 0, 1.82);
+const WINDOW_YAW = -Math.PI / 2 + 0.35; // looking out of the window, slightly toward the room
+const HUB = new THREE.Vector3(-1.2, 0, 0.3);
+// Walkways between the furniture. Every route goes spoke → hub → spoke, so paths stay clear of the desk, the bed
+// and the notes table; a Catmull-Rom curve rounds the corners.
 const SPOKES = {
   desk: [DESK_STAND],
-  bed: [BED_APPROACH, new THREE.Vector3(-0.2, 0, 0.12)],
-  window: [WINDOW_SPOT, new THREE.Vector3(-1.62, 0, 1.25)],
+  bed: [BED_APPROACH, new THREE.Vector3(-0.15, 0, 0.05)],
+  window: [WINDOW_SPOT, new THREE.Vector3(-1.62, 0, 1.2)],
 };
-const routeBetween = (from, to) => [...SPOKES[from], HUB, ...[...SPOKES[to]].reverse()];
 
-const WALK_SPEED = 0.78; // m/s
-const WALK_CYCLE = 1.25; // metres covered by one loop of the walk clip
+const WALK_SPEED = 0.95; // m/s, an unhurried indoor walk
+const ACCEL = 1.1; // m/s²: eases into the first step and out of the last
+const TURN_RATE = 3.2; // rad/s at most
 
 const LINES = {
-  desk: ['Shipping one more Qline fix.', 'Tests first, then the merge.', 'Hi. Scroll on to see my work.'],
-  bed: ['Break time with the cat.', 'She approves this build.'],
-  window: ['Coffee break while you look at my projects.', 'The screen is all yours.'],
-  walk: ['Be right back.'],
+  desk: ['Shipping one more Qline fix.', 'Tests first, then the merge.', 'Hi. Use the arrows to look around.'],
+  bed: ['Short break with the cat.', 'She reviews every build.'],
+  window: ['Thinking it through away from the screen.', 'The screen is yours for now.'],
+  walk: ['Back in a second.'],
 };
 
-const ACTIVITIES = [['type', 7], ['mouse', 6], ['type', 4], ['drink', 6], ['mouse', 7], ['stretch', 3.6], ['type', 5], ['think', 4], ['mouse', 5]];
+const ACTIVITIES = [['type', 8], ['mouse', 6], ['type', 5], ['drink', 6.5], ['mouse', 7], ['stretch', 3.8], ['type', 6], ['think', 4.5], ['mouse', 5]];
+const DRINK = { reach: [0.04, 0.16], take: [0.13, 0.19], lift: [0.2, 0.34], lower: [0.68, 0.8], release: [0.8, 0.86], back: [0.85, 0.98] };
 
 const V = () => new THREE.Vector3();
 function makePose() {
@@ -49,11 +56,11 @@ function makePose() {
     palmL: V().set(-1, 0, 0), palmR: V().set(1, 0, 0), wristL: [0, 0, 0], wristR: [0, 0, 0], curlL: 0.3, curlR: 0.3, toeL: 0, toeR: 0,
   };
 }
-function setStanding(t) {
-  t.pelvis.set(0, 0.955, 0);
+function setStanding(t, hipsY) {
+  t.pelvis.set(0, hipsY, 0);
   t.lean = 0.02; t.twist = 0; t.hipYaw = 0; t.headYaw = 0; t.headPitch = 0; t.headRoll = 0;
   t.footL.set(0.11, 0.05, 0.02); t.footR.set(-0.11, 0.05, -0.01);
-  t.handL.set(0.21, 0.86, 0.02); t.handR.set(-0.21, 0.86, 0.02);
+  t.handL.set(0.2, hipsY - 0.08, 0.02); t.handR.set(-0.2, hipsY - 0.08, 0.02);
   t.palmL.set(-1, 0, 0.1); t.palmR.set(1, 0, 0.1);
   t.poleArmL.set(0.4, -1, -0.6); t.poleArmR.set(-0.4, -1, -0.6);
   t.wristL = [0, 0, 0]; t.wristR = [0, 0, 0]; t.curlL = 0.35; t.curlR = 0.35;
@@ -73,23 +80,59 @@ function lerpPose(pose, target, k) {
   ['lean', 'twist', 'hipYaw', 'headYaw', 'headPitch', 'headRoll', 'curlL', 'curlR', 'toeL', 'toeR'].forEach((key) => { pose[key] += (target[key] - pose[key]) * k; });
   ['wristL', 'wristR'].forEach((key) => { for (let i = 0; i < 3; i += 1) pose[key][i] += (target[key][i] - pose[key][i]) * k; });
 }
+const phase = (p, [a, b]) => smooth(clamp01((p - a) / (b - a)));
 
 const tmpA = new THREE.Vector3();
 const tmpB = new THREE.Vector3();
 const tmpC = new THREE.Vector3();
+const tmpD = new THREE.Vector3();
 const mouseWorld = new THREE.Vector3();
-const mugWorld = new THREE.Vector3();
+const mugDesk = new THREE.Vector3(DESK_ORIGIN.x + MUG_HOME[0], MUG_HOME[1] - 0.23 + 0.055, DESK_ORIGIN.z + MUG_HOME[2]);
+const mugDeskQuat = new THREE.Quaternion().setFromAxisAngle(THREE.Object3D.DEFAULT_UP, MUG_REST_YAW);
+const mugHandQuat = new THREE.Quaternion();
+const tiltQuat = new THREE.Quaternion();
 
 function roomToLocal(point, position, yaw, out) {
   return out.subVectors(point, position).applyAxisAngle(THREE.Object3D.DEFAULT_UP, -yaw);
 }
 
-// A rigged, textured person (CC0 character from Grab3D). Behaviour is a small state machine; the body is posed with
-// two-bone IK every frame and cross-faded with the model's own walk cycle while moving between spots.
+// Stride length of the walk clip (metres per loop), measured from the feet so the soles don't skate.
+function measureStride(scene, mixer, action, rig) {
+  if (!action) return 1.3;
+  const clip = action.getClip();
+  const foot = rig.bones.LeftFoot;
+  const hips = rig.bones.Hips;
+  const inverse = new THREE.Matrix4();
+  let min = Infinity;
+  let max = -Infinity;
+  for (let i = 0; i <= 48; i += 1) {
+    action.time = (clip.duration * i) / 48;
+    mixer.update(0);
+    scene.updateWorldMatrix(true, true);
+    inverse.copy(scene.matrixWorld).invert();
+    const z = tmpA.setFromMatrixPosition(foot.matrixWorld).applyMatrix4(inverse).z - tmpB.setFromMatrixPosition(hips.matrixWorld).applyMatrix4(inverse).z;
+    min = Math.min(min, z);
+    max = Math.max(max, z);
+  }
+  rig.reset();
+  return THREE.MathUtils.clamp(2 * (max - min), 0.8, 2);
+}
+
+// A smooth route through the walkway points, with arc-length lookups.
+function makeRoute(points) {
+  const unique = points.filter((point, index) => index === 0 || point.distanceToSquared(points[index - 1]) > 1e-4);
+  if (unique.length < 2) unique.push(unique[0].clone().add(tmpA.set(0.001, 0, 0)));
+  const curve = new THREE.CatmullRomCurve3(unique.map((point) => point.clone().setY(0)), false, 'centripetal', 0.5);
+  curve.arcLengthDivisions = 120;
+  return { curve, length: curve.getLength(), at: 0 };
+}
+
+// A rigged, textured teenager in a hoodie (CC0 character from Grab3D). Behaviour is a small state machine; the body
+// is posed with two-bone IK every frame and cross-faded with the model's own walk cycle while moving between spots.
 export default function Human({ Chair }) {
   const { reducedMotion, phaseRef } = useRoom();
-  const gltf = useGLTF(MODEL('man'), false, true);
-  const { model, rig, mixer, walk, hipsRest } = useMemo(() => {
+  const gltf = useGLTF(MODEL('teen'), false, true);
+  const { model, rig, mixer, walk, hipsRest, stride } = useMemo(() => {
     const scene = cloneSkinned(gltf.scene);
     scene.traverse((object) => {
       if (object.isMesh) {
@@ -103,9 +146,14 @@ export default function Human({ Chair }) {
     const clip = gltf.animations.find((item) => item.name === 'walk') ?? gltf.animations[0];
     const action = clip ? animationMixer.clipAction(clip) : null;
     action?.play();
-    return { model: scene, rig: created, mixer: animationMixer, walk: action, hipsRest: created.bones.Hips.position.clone() };
+    const strideLength = measureStride(scene, animationMixer, action, created);
+    return { model: scene, rig: created, mixer: animationMixer, walk: action, hipsRest: created.bones.Hips.position.clone(), stride: strideLength };
   }, [gltf]);
   const walkBuffer = useMemo(() => rig.snapshot(), [rig]);
+  const hipsY = rig.measure.hipsY;
+  const seatY = 0.6;
+  // Mouth height when seated, measured from the rig, so the cup meets the lips on any character.
+  const mouthUp = rig.measure.headY - rig.measure.hipsY + 0.03;
 
   const top = useRef();
   const root = useRef();
@@ -115,12 +163,12 @@ export default function Human({ Chair }) {
   const proxy = useRef();
   const [bubble, setBubble] = useState(null);
   const bubbleTimer = useRef(0);
-  const pose = useMemo(() => { const value = makePose(); setSeated(value, 0.6); return value; }, []);
+  const pose = useMemo(() => { const value = makePose(); setSeated(value, seatY); return value; }, []);
   const target = useMemo(() => makePose(), []);
   const scratch = useMemo(() => makePose(), []);
   const state = useRef({
-    mode: 'desk', t: 0, activity: 0, activityT: 0, position: DESK_SIT.clone(), yaw: DESK_YAW, route: [], routeIndex: 0,
-    destination: 'desk', walkPhase: 0, walkWeight: 0, lastBed: -20, wave: 0, from: new THREE.Vector3(),
+    mode: 'desk', t: 0, activity: 0, activityT: 0, position: DESK_SIT.clone(), yaw: DESK_YAW, route: null,
+    destination: 'desk', walkPhase: 0, walkWeight: 0, speed: 0, lastBed: -20, wave: 0, from: new THREE.Vector3(), hold: 0,
   });
 
   useEffect(() => () => window.clearTimeout(bubbleTimer.current), []);
@@ -154,8 +202,7 @@ export default function Human({ Chair }) {
     }
     const startWalk = (from, to) => {
       s.mode = 'walk';
-      s.route = routeBetween(from, to);
-      s.routeIndex = 0;
+      s.route = makeRoute([s.position.clone(), ...SPOKES[from].slice(1), HUB, ...[...SPOKES[to]].reverse()]);
       s.destination = to;
       s.t = 0;
     };
@@ -165,54 +212,66 @@ export default function Human({ Chair }) {
     if (force) {
       const at = ACTIVITIES.findIndex(([name]) => name === force);
       if (force === 'bed') { s.mode = 'bed'; s.position.copy(BED_SIT); s.yaw = 0; goal = 'bed'; s.t = 1; }
-      else if (force === 'window') { s.mode = 'window'; s.position.copy(WINDOW_SPOT); s.yaw = DESK_YAW; goal = 'window'; actors.human.mugInHand = true; }
+      else if (force === 'window') { s.mode = 'window'; s.position.copy(WINDOW_SPOT); s.yaw = WINDOW_YAW; goal = 'window'; }
       else if (at >= 0) { s.mode = 'desk'; s.position.copy(DESK_SIT); s.yaw = DESK_YAW; goal = 'desk'; s.activity = at; s.activityT = ACTIVITIES[at][1] * (window.__tourDebug.humanT ?? 0.5) - delta; }
     }
     s.t += delta;
+    const [currentName, currentLength] = reducedMotion ? ['type', 1e9] : ACTIVITIES[s.activity % ACTIVITIES.length];
+
     // ---- state machine ----
     if (s.mode === 'desk') {
-      if (goal !== 'desk') { s.mode = 'rise'; s.t = 0; if (goal === 'window') actors.human.mugInHand = true; }
+      if (goal !== 'desk') {
+        // Never leave with the mug: finish the sip and put it down first.
+        const progress = s.activityT / currentLength;
+        if (currentName === 'drink' && progress < DRINK.take[0]) { s.activity += 1; s.activityT = 0; }
+        else if (currentName === 'drink' && progress < 1) { if (progress > DRINK.lift[1] && progress < DRINK.lower[0]) s.activityT = DRINK.lower[0] * currentLength; }
+        else if (s.hold < 0.01) { s.mode = 'rise'; s.t = 0; }
+      }
     } else if (s.mode === 'rise') {
       s.position.lerpVectors(DESK_SIT, DESK_STAND, smooth(clamp01((s.t - 0.3) / 0.9)));
       if (s.t > 1.25) startWalk('desk', goal);
     } else if (s.mode === 'walk') {
-      const next = s.route[s.routeIndex];
-      tmpA.subVectors(next, s.position).setY(0);
-      const distance = tmpA.length();
-      if (distance < 0.04) {
-        s.routeIndex += 1;
-        if (s.routeIndex >= s.route.length) {
-          s.mode = s.destination === 'bed' ? 'sitBed' : s.destination === 'window' ? 'window' : 'sitDesk';
-          s.t = 0;
-          s.from.copy(s.position);
-        }
-      } else {
-        const speed = WALK_SPEED * Math.min(1, s.t * 1.6 + 0.2); // ease into the first step
-        s.position.addScaledVector(tmpA.normalize(), Math.min(distance, speed * delta));
-        s.yaw = angleLerp(s.yaw, Math.atan2(tmpA.x, tmpA.z), 1 - Math.pow(0.0006, delta));
-        s.walkPhase += (speed * delta) / WALK_CYCLE;
-      }
-      if (s.mode === 'walk' && goal !== s.destination && s.routeIndex > 0) {
-        s.route = [HUB, ...[...SPOKES[goal]].reverse()];
-        s.routeIndex = 0;
+      const route = s.route;
+      const remaining = route.length - route.at;
+      // Turn toward the path before striding off; ease in and out of the walk.
+      route.curve.getTangentAt(clamp01(route.at / route.length), tmpA);
+      const heading = Math.atan2(tmpA.x, tmpA.z);
+      let error = (heading - s.yaw) % (Math.PI * 2);
+      if (error > Math.PI) error -= Math.PI * 2;
+      if (error < -Math.PI) error += Math.PI * 2;
+      const facing = clamp01((Math.cos(error) - 0.2) / 0.8);
+      const wanted = Math.min(WALK_SPEED * Math.max(0.06, facing), Math.sqrt(2 * ACCEL * Math.max(0, remaining)));
+      s.speed = s.speed < wanted ? Math.min(wanted, s.speed + ACCEL * delta) : Math.max(wanted, s.speed - ACCEL * 1.6 * delta);
+      route.at = Math.min(route.length, route.at + s.speed * delta);
+      route.curve.getPointAt(clamp01(route.at / route.length), s.position);
+      s.yaw += THREE.MathUtils.clamp(error, -TURN_RATE * delta, TURN_RATE * delta) * clamp01(0.4 + s.speed * 2);
+      s.walkPhase += (s.speed * delta) / stride;
+      if (remaining < 0.01) {
+        s.speed = 0;
+        s.mode = s.destination === 'bed' ? 'sitBed' : s.destination === 'window' ? 'window' : 'sitDesk';
+        s.t = 0;
+        s.from.copy(s.position);
+      } else if (goal !== s.destination && route.at > 0.3) {
+        // Change of plan mid-walk: re-route from here through the hub.
+        s.route = makeRoute([s.position.clone(), HUB, ...[...SPOKES[goal]].reverse()]);
         s.destination = goal;
       }
     } else if (s.mode === 'sitBed') {
-      s.yaw = angleLerp(s.yaw, 0, 1 - Math.pow(0.0004, delta));
-      s.position.lerpVectors(s.from, BED_SIT, smooth(clamp01((s.t - 0.45) / 0.9)));
-      if (s.t > 1.5) { s.mode = 'bed'; s.t = 0; }
+      s.yaw = angleLerp(s.yaw, 0, 1 - Math.pow(0.02, delta));
+      s.position.lerpVectors(s.from, BED_SIT, smooth(clamp01((s.t - 0.3) / 1.0)));
+      if (s.t > 1.6) { s.mode = 'bed'; s.t = 0; }
     } else if (s.mode === 'bed') {
       if (goal !== 'bed') { s.mode = 'riseBed'; s.t = 0; s.lastBed = time; }
     } else if (s.mode === 'riseBed') {
-      s.position.lerpVectors(BED_SIT, BED_APPROACH, smooth(clamp01((s.t - 0.2) / 0.9)));
-      if (s.t > 1.15) { s.position.copy(BED_APPROACH); startWalk('bed', goal === 'bed' ? 'desk' : goal); }
+      s.position.lerpVectors(BED_SIT, BED_APPROACH, smooth(clamp01((s.t - 0.25) / 1.0)));
+      if (s.t > 1.3) { s.position.copy(BED_APPROACH); startWalk('bed', goal === 'bed' ? 'desk' : goal); }
     } else if (s.mode === 'window') {
-      s.yaw = angleLerp(s.yaw, DESK_YAW, 1 - Math.pow(0.002, delta));
+      s.yaw = angleLerp(s.yaw, WINDOW_YAW, 1 - Math.pow(0.05, delta));
       if (goal !== 'window') startWalk('window', goal);
     } else if (s.mode === 'sitDesk') {
-      s.yaw = angleLerp(s.yaw, DESK_YAW, 1 - Math.pow(0.0004, delta));
-      s.position.lerpVectors(s.from, DESK_SIT, smooth(clamp01((s.t - 0.35) / 0.9)));
-      if (s.t > 1.4) { s.mode = 'desk'; s.t = 0; actors.human.mugInHand = false; s.activity = 0; s.activityT = 0; }
+      s.yaw = angleLerp(s.yaw, DESK_YAW, 1 - Math.pow(0.02, delta));
+      s.position.lerpVectors(s.from, DESK_SIT, smooth(clamp01((s.t - 0.3) / 1.0)));
+      if (s.t > 1.5) { s.mode = 'desk'; s.t = 0; s.activity = 0; s.activityT = 0; }
     }
     actors.cat.petting = s.mode === 'bed';
 
@@ -220,128 +279,126 @@ export default function Human({ Chair }) {
     const lookAt = (point, maxYaw = 1.1) => {
       roomToLocal(point, s.position, s.yaw, tmpC);
       const dx = tmpC.x;
-      const dy = tmpC.y - (pose.pelvis.y + 0.66);
+      const dy = tmpC.y - (pose.pelvis.y + 0.62);
       const dz = tmpC.z;
       t.headYaw = THREE.MathUtils.clamp(Math.atan2(dx, dz) - t.twist, -maxYaw, maxYaw);
       t.headPitch = THREE.MathUtils.clamp(-Math.atan2(dy, Math.hypot(dx, dz)), -0.5, 0.55);
     };
     let activity = 'walk';
+    let hold = 0; // 0 = mug on the desk, 1 = mug in his left hand
     if (s.mode === 'desk' || s.mode === 'rise' || s.mode === 'sitDesk') {
-      const [name, length] = reducedMotion ? ['type', 1e9] : ACTIVITIES[s.activity % ACTIVITIES.length];
+      const name = currentName;
+      const length = currentLength;
       activity = name;
       if (s.mode === 'desk') {
         s.activityT += delta;
         if (s.activityT > length) { s.activityT = 0; s.activity += 1; }
       }
       const progress = s.activityT / length;
-      setSeated(t, 0.6);
-      // Typing: both hands on the keys, small alternating finger taps.
-      const tap = (offset) => (reducedMotion ? 0 : Math.max(0, Math.sin(time * 14 + offset)) * 0.008);
-      t.handL.set(0.13, 0.815 + tap(0), 0.44);
-      t.handR.set(-0.13, 0.815 + tap(2.3), 0.44);
+      setSeated(t, seatY);
+      // Typing: both hands on the keys, small alternating taps.
+      const tap = (offset) => (reducedMotion ? 0 : Math.max(0, Math.sin(time * 9 + offset)) * 0.005);
+      t.handL.set(0.13, 0.815 + tap(0), 0.42);
+      t.handR.set(-0.13, 0.815 + tap(2.3), 0.42);
       t.palmL.set(0.15, -1, 0); t.palmR.set(-0.15, -1, 0);
-      t.wristL = [-0.22, 0, 0.1]; t.wristR = [-0.22, 0, 0.1];
-      t.curlL = 0.38 + tap(1) * 8; t.curlR = 0.38 + tap(3) * 8;
+      t.wristL = [-0.18, 0, 0.1]; t.wristR = [-0.18, 0, 0.1];
       lookAt(tmpC.set(-2.78, 1.27, -0.35), 0.6);
       actors.human.mouse.lerp(tmpB.set(0, 0), 0.1);
       if (s.mode === 'desk' && name === 'mouse') {
-        const mx = Math.sin(time * 1.3) * 0.03 + Math.sin(time * 3.1) * 0.01;
-        const mz = Math.cos(time * 0.9) * 0.04;
+        const mx = Math.sin(time * 0.9) * 0.025 + Math.sin(time * 2.1) * 0.008;
+        const mz = Math.cos(time * 0.7) * 0.03;
         actors.human.mouse.set(mx, mz);
         mouseWorld.set(DESK_ORIGIN.x + MOUSE_HOME[0] + mx, DESK_TOP + 0.045, DESK_ORIGIN.z + MOUSE_HOME[2] + mz);
         roomToLocal(mouseWorld, s.position, s.yaw, t.handR);
-        t.handR.z -= 0.035;
+        t.handR.z -= 0.05;
         t.palmR.set(0.05, -1, 0);
-        t.wristR = [-0.12, 0, 0];
-        t.curlR = 0.25;
+        t.wristR = [-0.1, 0, 0];
         t.handL.set(0.16, 0.81, 0.36);
-        t.twist = -0.1;
+        t.twist = -0.08;
         t.lean = 0.14;
       } else if (s.mode === 'desk' && name === 'drink') {
-        mugWorld.set(DESK_ORIGIN.x + MUG_HOME[0], DESK_TOP + 0.07, DESK_ORIGIN.z + MUG_HOME[2]);
-        const mugPoint = roomToLocal(mugWorld, s.position, s.yaw, tmpA);
-        mugPoint.x -= 0.02;
+        // Reach → take the handle → lift to the lips → sip → lower → set it back down → hand returns.
+        const handle = roomToLocal(tmpA.copy(mugDesk).add(tmpD.set(0, 0, MUG_HANDLE)), s.position, s.yaw, tmpA);
+        handle.z -= rig.measure.hand * 0.9; // wrist sits behind the grip
+        handle.y -= 0.01;
         const rest = tmpB.copy(t.handL);
-        const mouth = tmpC.set(0.06, 1.16, 0.2);
-        const reach = smooth(clamp01(progress / 0.16));
-        const lift = smooth(clamp01((progress - 0.18) / 0.16));
-        const lower = smooth(clamp01((progress - 0.72) / 0.14));
-        const back = smooth(clamp01((progress - 0.88) / 0.12));
-        actors.human.mugInHand = progress > 0.16 && progress < 0.88;
-        if (progress < 0.18) t.handL.lerpVectors(rest, mugPoint, reach);
-        else if (progress < 0.72) t.handL.lerpVectors(mugPoint, mouth, lift);
-        else if (progress < 0.88) t.handL.lerpVectors(mouth, mugPoint, lower);
-        else t.handL.lerpVectors(mugPoint, rest, back);
-        t.palmL.set(-1, 0, 0);
-        t.wristL = [0, 0, 0];
-        t.curlL = 0.75;
-        t.twist = 0.14 * reach * (1 - back);
-        t.lean = 0.08;
+        const mouth = tmpC.set(0.075, seatY + mouthUp - 0.09, 0.15);
+        const reach = phase(progress, DRINK.reach);
+        const lift = phase(progress, DRINK.lift);
+        const lower = phase(progress, DRINK.lower);
+        const back = phase(progress, DRINK.back);
+        hold = phase(progress, DRINK.take) * (1 - phase(progress, DRINK.release));
+        if (progress < DRINK.lift[0]) t.handL.lerpVectors(rest, handle, reach);
+        else if (progress < DRINK.lower[0]) t.handL.lerpVectors(handle, mouth, lift);
+        else if (progress < DRINK.back[0]) t.handL.lerpVectors(mouth, handle, lower);
+        else t.handL.lerpVectors(handle, rest, back);
         const sip = lift * (1 - lower);
-        t.headPitch = THREE.MathUtils.lerp(t.headPitch, -0.22, sip);
-        t.headYaw *= 1 - sip;
+        t.palmL.set(-1, 0, 0);
+        t.poleArmL.set(1, -0.7, -0.2);
+        t.wristL = [0, 0, 0];
+        t.twist = 0.12 * reach * (1 - back);
+        t.lean = THREE.MathUtils.lerp(0.1, 0.02, sip);
+        t.headPitch = THREE.MathUtils.lerp(t.headPitch, 0.12, sip);
+        t.headYaw *= 1 - sip * 0.85;
       } else if (s.mode === 'desk' && name === 'stretch') {
         const up = Math.sin(clamp01(progress) * Math.PI);
-        t.handL.lerp(tmpA.set(0.14, 1.72, 0.02), up);
-        t.handR.lerp(tmpA.set(-0.14, 1.72, 0.02), up);
+        const reachY = seatY + 1.02;
+        t.handL.lerp(tmpA.set(0.13, reachY, 0.0), up);
+        t.handR.lerp(tmpA.set(-0.13, reachY, 0.0), up);
         t.palmL.lerp(tmpA.set(0, 0, 1), up); t.palmR.lerp(tmpA.set(0, 0, 1), up);
         t.poleArmL.lerp(tmpA.set(1, 0, 0), up); t.poleArmR.lerp(tmpA.set(-1, 0, 0), up);
-        t.lean = THREE.MathUtils.lerp(0.12, -0.2, up);
-        t.headPitch = -0.35 * up;
+        t.lean = THREE.MathUtils.lerp(0.12, -0.16, up);
+        t.headPitch = -0.3 * up;
       } else if (s.mode === 'desk' && name === 'think') {
         // Chin on the right hand, reading the screen.
         const k = Math.sin(clamp01(progress) * Math.PI);
-        t.handR.lerp(tmpA.set(-0.03, 1.16, 0.2), Math.min(1, k * 1.6));
+        t.handR.lerp(tmpA.set(-0.03, seatY + mouthUp - 0.12, 0.17), Math.min(1, k * 1.6));
         t.palmR.lerp(tmpA.set(0, 0.3, 1), k);
-        t.curlR = THREE.MathUtils.lerp(0.38, 0.8, k);
         t.lean = 0.2;
-        t.headRoll = 0.08 * k;
-      }
-      if (s.mode === 'desk' && actors.robot.helping && name !== 'drink') {
-        lookAt(actors.robot.position);
-        t.twist = THREE.MathUtils.clamp(t.headYaw * 0.25, -0.3, 0.3);
+        t.headRoll = 0.07 * k;
       }
       if (s.mode === 'rise' || s.mode === 'sitDesk') {
         const k = s.mode === 'rise' ? smooth(clamp01((s.t - 0.2) / 0.9)) : 1 - smooth(clamp01((s.t - 0.3) / 0.95));
-        setStanding(scratch);
+        setStanding(scratch, hipsY);
         lerpPose(t, scratch, k);
         t.lean += Math.sin(k * Math.PI) * 0.4; // lean forward to get up, like people do
-        if (actors.human.mugInHand) t.handL.lerp(tmpA.set(0.14, 1.06, 0.26), k);
       }
     } else if (s.mode === 'walk') {
-      setStanding(t);
-      t.headPitch = 0.06;
+      setStanding(t, hipsY);
+      t.headPitch = 0.08;
     } else if (s.mode === 'window') {
-      setStanding(t);
-      const sip = (s.t % 6.5) / 6.5;
-      const up = sip > 0.55 && sip < 0.85 ? Math.sin(((sip - 0.55) / 0.3) * Math.PI) : 0;
-      t.handL.set(0.14, 1.06, 0.26).lerp(tmpA.set(0.07, 1.5, 0.2), up);
-      t.palmL.set(-1, 0, 0);
-      t.curlL = 0.75;
-      t.handR.set(-0.13, 0.98, 0.12); // hand in the jacket pocket area
-      t.palmR.set(1, 0, 0);
-      t.headYaw = Math.sin(time * 0.3) * 0.3;
-      t.headPitch = -0.06 - up * 0.25;
+      // Standing at the window, hands in the hoodie pocket, glancing outside.
+      setStanding(t, hipsY);
+      t.handL.set(0.07, hipsY + 0.04, 0.15);
+      t.handR.set(-0.07, hipsY + 0.04, 0.15);
+      t.palmL.set(0, 0, -1); t.palmR.set(0, 0, -1);
+      t.poleArmL.set(1, -0.6, -0.6); t.poleArmR.set(-1, -0.6, -0.6);
+      t.wristL = [0.2, 0, 0]; t.wristR = [0.2, 0, 0];
+      t.headYaw = -0.35 + Math.sin(time * 0.25) * 0.28;
+      t.headPitch = -0.04 + Math.sin(time * 0.17) * 0.04;
+      t.lean = 0.0;
     } else {
       // On the bed: sitting on the edge of the mattress, petting the cat on his left.
-      const k = s.mode === 'sitBed' ? smooth(clamp01((s.t - 0.45) / 0.9)) : s.mode === 'riseBed' ? 1 - smooth(clamp01((s.t - 0.1) / 0.9)) : 1;
-      setStanding(t);
+      const k = s.mode === 'sitBed' ? smooth(clamp01((s.t - 0.4) / 1.0)) : s.mode === 'riseBed' ? 1 - smooth(clamp01((s.t - 0.1) / 1.0)) : 1;
+      setStanding(t, hipsY);
       setSeated(scratch, 0.69);
       scratch.lean = -0.02;
       scratch.footL.set(0.16, 0.05, 0.38); scratch.footR.set(-0.15, 0.05, 0.4);
-      scratch.handR.set(-0.2, 0.74, 0.22);
-      scratch.handL.set(0.22, 0.74, 0.2);
+      scratch.handR.set(-0.19, 0.72, 0.24);
+      scratch.handL.set(0.21, 0.72, 0.22);
       scratch.wristL = [0, 0, 0]; scratch.wristR = [0, 0, 0];
       if (s.mode === 'bed') {
         roomToLocal(actors.cat.position.lengthSq() > 0 ? actors.cat.position : CAT_SPOT, s.position, s.yaw, tmpA);
-        const stroke = reducedMotion ? 0 : Math.sin(time * 2.2);
-        scratch.handL.set(tmpA.x - 0.02 + stroke * 0.06, tmpA.y + 0.2 - Math.abs(stroke) * 0.02, tmpA.z + 0.04);
+        // Long, slow strokes along the cat's back.
+        const stroke = reducedMotion ? 0 : Math.sin(time * 1.5);
+        const ramp = smooth(clamp01((s.t - 0.2) / 0.8));
+        tmpB.set(tmpA.x - 0.02 + stroke * 0.07, tmpA.y + 0.15 - Math.abs(stroke) * 0.015, tmpA.z + 0.04);
+        scratch.handL.lerp(tmpB, ramp);
         scratch.palmL.set(0, -1, 0);
-        scratch.curlL = 0.15;
-        scratch.twist = 0.45;
-        scratch.lean = 0.1;
+        scratch.twist = 0.45 * ramp;
+        scratch.lean = 0.1 * ramp;
         scratch.poleArmL.set(1, -0.6, 0);
-        tmpB.copy(actors.cat.position).setY(actors.cat.position.y + 0.12);
+        tmpB.copy(actors.cat.position.lengthSq() > 0 ? actors.cat.position : CAT_SPOT).setY(CAT_SPOT.y + 0.12);
         lookAt(tmpB);
         scratch.headYaw = t.headYaw;
         scratch.headPitch = t.headPitch;
@@ -350,25 +407,28 @@ export default function Human({ Chair }) {
       t.lean += Math.sin(k * Math.PI) * 0.3;
     }
 
-    // Wave when clicked (right hand), on top of whatever he is doing.
+    // Wave when clicked (right hand), on top of whatever he is doing, unless that hand is busy with the mouse.
     if (s.wave > 0) {
       s.wave = Math.max(0, s.wave - delta);
       const w = Math.min(1, s.wave * 2, (2.2 - s.wave) * 3);
-      t.handR.lerp(tmpA.set(-0.32 + Math.sin(time * 11) * 0.06, t.pelvis.y + 0.72, 0.16), w);
+      t.handR.lerp(tmpA.set(-0.3 + Math.sin(time * 9) * 0.05, t.pelvis.y + 0.66, 0.16), w);
       t.palmR.lerp(tmpA.set(0, 0, 1), w);
       t.poleArmR.lerp(tmpA.set(-1, -0.4, 0), w);
-      t.curlR *= 1 - w * 0.8;
     }
 
     // Breathing.
     if (!reducedMotion) {
-      t.lean += Math.sin(time * 1.6) * 0.012;
-      t.pelvis.y += Math.sin(time * 1.6) * 0.002;
+      t.lean += Math.sin(time * 1.5) * 0.01;
+      t.pelvis.y += Math.sin(time * 1.5) * 0.0015;
     }
 
     const walking = s.mode === 'walk';
-    lerpPose(pose, t, 1 - Math.pow(walking ? 0.0001 : 0.003, delta));
-    s.walkWeight += ((walking ? 1 : 0) - s.walkWeight) * (1 - Math.pow(0.002, delta));
+    // Softer pose blending (≈0.2 s) everywhere; a little quicker while walking so the upper body keeps up.
+    lerpPose(pose, t, 1 - Math.pow(walking ? 0.002 : 0.006, delta));
+    // The walk clip's weight follows the actual speed, so steps fade in and out instead of popping.
+    const walkTarget = walking ? clamp01(s.speed / 0.3) : 0;
+    s.walkWeight += (walkTarget - s.walkWeight) * (1 - Math.pow(0.004, delta));
+    s.hold = hold;
 
     // ---- apply ----
     root.current.position.copy(s.position);
@@ -385,28 +445,32 @@ export default function Human({ Chair }) {
     }
     rig.reset();
     rig.apply(pose);
-    if (s.walkWeight > 0.01) {
-      rig.blendTo(walkBuffer, s.walkWeight);
-      model.updateWorldMatrix(false, true);
-      if (actors.human.mugInHand) rig.apply(pose, RIG_MASK_ARM_L); // keep the coffee steady while walking
-    }
+    if (s.walkWeight > 0.01) rig.blendTo(walkBuffer, s.walkWeight);
     model.updateWorldMatrix(false, true);
 
-    // Mug follows the left hand.
+    // The one mug: on the desk, in his hand, or blended between the two while he takes or releases it.
+    actors.human.mugInHand = s.hold > 0.001;
     if (mug.current) {
-      mug.current.visible = actors.human.mugInHand;
-      if (actors.human.mugInHand) {
-        rig.boneWorld('LeftHandMiddle1', tmpA);
-        rig.boneWorld('LeftHand', tmpB);
-        tmpA.lerp(tmpB, 0.35);
-        top.current.worldToLocal(tmpA);
-        mug.current.position.copy(tmpA).add(tmpC.set(0, -0.045, 0));
-        const sipping = pose.handL.y > pose.pelvis.y + 0.5;
-        mug.current.rotation.set(0, s.yaw + 1.4, sipping ? 0.45 : 0);
+      mug.current.position.copy(mugDesk);
+      mug.current.quaternion.copy(mugDeskQuat);
+      if (s.hold > 0.001) {
+        const grip = rig.gripWorld('Left', tmpA);
+        const palm = rig.palmWorld('Left', tmpB);
+        top.current.worldToLocal(grip);
+        // Palm faces the cup; the handle points back at the hand.
+        tmpC.copy(grip).addScaledVector(palm.setY(palm.y * 0.3).normalize(), MUG_HANDLE);
+        tmpD.subVectors(grip, tmpC).setY(0).normalize();
+        mugHandQuat.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, Math.atan2(-tmpD.z, tmpD.x));
+        // Tip it toward the lips while sipping (about the handle axis).
+        const sipping = clamp01((pose.handL.y - (seatY + 0.45)) / 0.2);
+        tiltQuat.setFromAxisAngle(tmpD, -0.55 * sipping);
+        mugHandQuat.premultiply(tiltQuat);
+        mug.current.position.lerp(tmpC.setY(tmpC.y - 0.01), s.hold);
+        mug.current.quaternion.slerp(mugHandQuat, s.hold);
       }
     }
 
-    // Head (room space) for the robot, the label and the speech bubble.
+    // Head (room space) for the label and the speech bubble.
     rig.boneWorld('Head', tmpA);
     top.current.worldToLocal(tmpA);
     actors.human.head.copy(tmpA);
@@ -418,21 +482,22 @@ export default function Human({ Chair }) {
     // Chair rolls back when he stands up, back in when he sits.
     if (chair.current) {
       const out = s.mode === 'desk' ? 0 : s.mode === 'rise' ? smooth(clamp01(s.t / 0.9)) : s.mode === 'sitDesk' ? 1 - smooth(clamp01((s.t - 0.25) / 1)) : 1;
-      chair.current.position.set(DESK_SIT.x + 0.04 + out * 0.32, 0, DESK_SIT.z - out * 0.42);
+      chair.current.position.set(DESK_SIT.x + 0.06 + out * 0.32, 0, DESK_SIT.z - out * 0.42);
       chair.current.rotation.y = out * 0.6;
     }
     if (typeof window !== 'undefined' && window.__tourDebug) {
-      window.__tourDebug.human = { mode: s.mode, activity, x: +s.position.x.toFixed(2), z: +s.position.z.toFixed(2) };
+      window.__tourDebug.human = { mode: s.mode, activity, x: +s.position.x.toFixed(2), z: +s.position.z.toFixed(2), hold: +s.hold.toFixed(2), speed: +s.speed.toFixed(2) };
     }
   });
 
   return (
     <group ref={top}>
-      <group ref={chair} position={[DESK_SIT.x + 0.04, 0, DESK_SIT.z]}>
+      <group ref={chair} position={[DESK_SIT.x + 0.06, 0, DESK_SIT.z]}>
         <Chair position={[0, 0, 0]} />
       </group>
       <group ref={root} position={DESK_SIT.toArray()} rotation={[0, DESK_YAW, 0]}>
         <primitive object={model} />
+        <BlobShadow size={0.75} />
         <Interactive label="Say hi" onSelect={onClick} labelOffset={[0, 1.0, 0]}>
           {/* Invisible, simple hit volume: much cheaper to raycast than the skinned mesh */}
           <mesh ref={proxy} position={[0, 0.9, 0]}>
@@ -448,10 +513,9 @@ export default function Human({ Chair }) {
           </Html>
         )}
       </group>
-      <group ref={mug} visible={false}>
+      <group ref={mug} position={mugDesk.toArray()}>
         <Mug position={[0, 0, 0]} color="#e8e2d8" rotation={0} />
       </group>
     </group>
   );
 }
-

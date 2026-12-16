@@ -65,6 +65,6 @@ export function usePbr(name, { repeat = [1, 1], rough = false } = {}) {
 // Preload at module import time so the room assets stream while the welcome screen plays.
 if (typeof window !== 'undefined') {
   PROP_MODELS.forEach((name) => useGLTF.preload(MODEL(name), false, true));
-  useGLTF.preload('/models/man.glb', false, true);
+  useGLTF.preload(MODEL('teen'), false, true);
   useGLTF.preload('/models/kitten.glb', false, true);
 }
