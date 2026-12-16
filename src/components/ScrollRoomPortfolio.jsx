@@ -1,13 +1,14 @@
 'use client';
 
 import { Canvas, createPortal, useFrame, useThree } from '@react-three/fiber';
-import { Billboard, Environment, Html, Instance, Instances, Lightformer, PerformanceMonitor, RoundedBox, Text, Trail, useTexture } from '@react-three/drei';
+import { Environment, Html, Instance, Instances, Lightformer, PerformanceMonitor, RoundedBox, Text, useTexture } from '@react-three/drei';
 import Link from 'next/link';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, Browser, Envelope, GithubLogo, HandGrabbing, Lightbulb, LinkedinLogo, MapPin, Moon, Pause, Phone, Sun } from 'phosphor-react';
 import * as THREE from 'three';
 import { getLofi } from '@/lib/lofi';
+import { QUALITY, detectQuality, lowerQuality } from '@/lib/quality';
 import {
   palette, seeded, makeCanvasTexture, woodAlong, woodAcross, shingleMap, brickMap, plasterMap, fabricMap,
   Block, Book, RoomContext, useRoom, Interactive, Mug, angleLerp, actors,
@@ -104,7 +105,7 @@ function progressAt(value) {
 
 const clamp01 = (value) => Math.min(1, Math.max(0, value));
 const range = (value, start, end) => clamp01((value - start) / (end - start));
-const easeOutBack = (value) => 1 + 2.4 * Math.pow(value - 1, 3) + 1.4 * Math.pow(value - 1, 2);
+const easeOutCubic = (value) => 1 - Math.pow(1 - value, 3);
 const INTRO_BOX_DELAY = 1.35; // seconds after the greeting starts
 const smooth = (value) => value * value * (3 - 2 * value);
 const easeInOut = (value) => (value < 0.5 ? 4 * value * value * value : 1 - Math.pow(-2 * value + 2, 3) / 2);
@@ -143,7 +144,7 @@ const STOPS = {
   display: { look: toWorld([1.0, 1.75, -3]), dir: dirToWorld([0.1, 0.16, 1]), w: 4.0, h: 2.7, wp: 2.5, hp: 2.7, card: 'left', lift: 0, lookPortrait: toWorld([0.25, 2.1, -3]) },
   computer: { look: toWorld([-2.95, 1.12, -0.05]), dir: dirToWorld([1, 0.2, 0.04]), w: 3.1, h: 1.95, wp: 2.55, hp: 2.3, card: 'right', lift: 0, lookPortrait: toWorld([-3, 1.55, -0.3]) },
   journey: { look: toWorld([-2.1, 2.2, -3]), dir: dirToWorld([0.15, 0.08, 1]), w: 2.0, h: 1.45, wp: 1.75, hp: 1.6, card: 'left', lift: 0 },
-  ai: { look: toWorld([2.25, 1.5, 1.8]), dir: dirToWorld([0.25, 0.16, 1]), w: 2.4, h: 3.4, wp: 1.9, hp: 3.2, card: 'left', lift: 0 },
+  ai: { look: toWorld([2.3, 0.85, 2.1]), dir: dirToWorld([-0.35, 0.22, 1]), w: 2.0, h: 1.9, wp: 1.6, hp: 2.2, card: 'left', lift: 0 },
   outro: { look: new THREE.Vector3(0, -0.35, 0), dir: new THREE.Vector3(0.12, 0.5, 1).normalize(), w: 8.6, h: 6.6, wp: 9.6, hp: 7.4, card: 'left', lift: 0 },
   notes: { look: toWorld([0.75, 0.5, 0.85]), dir: dirToWorld([0.55, 0.95, 0.75]), w: 2.5, h: 1.8, wp: 2.25, hp: 1.9, card: 'left', lift: 0 },
 };
@@ -450,31 +451,6 @@ function useLofiPlaying() {
   return playing;
 }
 
-function MusicNotes({ playing }) {
-  const group = useRef();
-  const { reducedMotion } = useRoom();
-  useFrame(({ clock }) => {
-    if (!group.current) return;
-    group.current.visible = playing && !reducedMotion;
-    group.current.children.forEach((note, index) => {
-      const phase = (clock.elapsedTime * 0.32 + index / 3) % 1;
-      note.position.set(Math.sin(phase * 5 + index * 2) * 0.08 - 0.06, 0.15 + phase * 0.55, 0);
-      note.scale.setScalar(Math.max(0.001, Math.sin(phase * Math.PI)));
-    });
-  });
-  return (
-    <group ref={group} visible={false}>
-      {['♪', '♫', '♪'].map((glyph, index) => (
-        <Billboard key={index}>
-          <Text font={FONT} fontSize={0.075} color={palette.accent} anchorX="center" anchorY="middle" fillOpacity={1}>
-            {glyph}
-          </Text>
-        </Billboard>
-      ))}
-    </group>
-  );
-}
-
 function SpinningRecord({ position = [-0.42, 0.76, 0.02] }) {
   const record = useRef();
   const arm = useRef();
@@ -486,7 +462,6 @@ function SpinningRecord({ position = [-0.42, 0.76, 0.02] }) {
   });
   return (
     <Interactive label={playing ? 'Stop the lo-fi' : 'Play some lo-fi'} onSelect={() => getLofi()?.toggle()} position={position} labelOffset={[0, 0.35, 0]}>
-      <MusicNotes playing={playing} />
       {/* Walnut plinth with aluminium feet */}
       <RoundedBox args={[0.62, 0.07, 0.46]} radius={0.012} smoothness={2} position={[0, 0.035, 0]} castShadow receiveShadow>
         <meshStandardMaterial color={palette.timber} roughness={0.5} map={woodAcross()} />
@@ -1244,7 +1219,7 @@ function NotesTable() {
           </mesh>
           <mesh position={[0, 0.331, 0]} rotation={[-Math.PI / 2, 0, 0]}>
             <ringGeometry args={[0.22, 0.26, 32]} />
-            <meshStandardMaterial color="#00000022" transparent opacity={0.12} />
+            <meshStandardMaterial color="#000000" transparent opacity={0.12} />
           </mesh>
         </group>
       ))}
@@ -1517,13 +1492,15 @@ function RoomFill() {
 // closed box (the room moves then, and physics bodies would not follow). Until it is ready the plush is static.
 const PhysicsToys = lazy(() => import('./room/Physics'));
 function PhysicsGate({ progressRef }) {
+  const { quality } = useRoom();
   const [ready, setReady] = useState(false);
   useFrame(() => {
     const p = progressRef.current.smooth;
     if (!ready && p > 0.2) setReady(true);
     else if (ready && p < 0.19) setReady(false);
   });
-  if (!ready) return <ClaudePlush />;
+  // Low-end devices skip the physics engine (WASM download plus a solver step every frame).
+  if (!ready || !QUALITY[quality]?.physics) return <ClaudePlush />;
   return (
     <Suspense fallback={<ClaudePlush />}>
       <PhysicsToys />
@@ -1554,10 +1531,9 @@ function BoxRoom({ progressRef, reducedMotion, project, projectIndex, controlsVi
         <Human Chair={OfficeChair} />
         <Cat />
       </Suspense>
-      <Robot />
+      <AiLab />
     </>
   ), [progressRef]);
-  const firefly = useMemo(() => <Firefly />, []);
   const outer = useRef();
   const lid = useRef();
   const front = useRef();
@@ -1576,16 +1552,17 @@ function BoxRoom({ progressRef, reducedMotion, project, projectIndex, controlsVi
     const open = easeInOut(range(p, TIMELINE.openStart, TIMELINE.openEnd));
     const fade = range(p, TIMELINE.panelFadeStart, TIMELINE.panelFadeEnd);
 
-    // The welcome text plays first; the box pops in after it (or immediately once the visitor scrolls).
+    // The welcome text plays first; the box then eases in (or immediately once the visitor scrolls). No overshoot.
     const sinceStart = clock.elapsedTime - (introStart.current ?? (introStart.current = clock.elapsedTime));
     const introT = p > 0.004 ? 1 : range(sinceStart, INTRO_BOX_DELAY, INTRO_BOX_DELAY + 0.7);
     appear.current = Math.max(appear.current, reducedMotion ? (introT > 0 ? 1 : 0) : introT);
-    const pop = appear.current >= 1 ? 1 : easeOutBack(appear.current);
+    const pop = appear.current >= 1 ? 1 : easeOutCubic(appear.current);
     // The closed box starts larger on tall phone screens, where the full-room framing is much wider than the box.
     const startScale = size.width / size.height < 0.95 ? 0.52 : 0.36;
     const scale = THREE.MathUtils.lerp(startScale, 1, grow) * Math.max(pop, 0.0001);
-    const idle = reducedMotion ? 0 : (1 - grow) * Math.sin(clock.elapsedTime * 1.6) * 0.18;
-    const idleSpin = reducedMotion ? 0 : (1 - turn) * Math.sin(clock.elapsedTime * 0.7) * 0.12;
+    // A very slow drift while the box waits, instead of a toy-like bob.
+    const idle = 0;
+    const idleSpin = reducedMotion ? 0 : (1 - turn) * Math.sin(clock.elapsedTime * 0.35) * 0.05;
     if (outer.current) {
       outer.current.scale.setScalar(scale);
       outer.current.visible = appear.current > 0;
@@ -1658,7 +1635,6 @@ function BoxRoom({ progressRef, reducedMotion, project, projectIndex, controlsVi
         <OutsideWindow />
         {staticRoom}
         <Workstation project={project} projectIndex={projectIndex} controlsVisible={controlsVisible} onPrevious={onPrevious} onNext={onNext} progressRef={progressRef} />
-        {theme === 'night' && firefly}
 
         {/* Warm interior fill (the room light) */}
         <RoomFill />
@@ -1731,7 +1707,8 @@ function ThemeDriver() {
 }
 
 function SceneLighting() {
-  const { nightRef, lightRef } = useRoom();
+  const { nightRef, lightRef, quality } = useRoom();
+  const tier = QUALITY[quality] ?? QUALITY.medium;
   const hemi = useRef();
   const ambient = useRef();
   const key = useRef();
@@ -1759,12 +1736,13 @@ function SceneLighting() {
       <ambientLight ref={ambient} intensity={0.25} />
       <directionalLight
         ref={key}
-        castShadow
+        castShadow={tier.shadows}
         position={[6, 10, 7]}
         intensity={1.9}
         color="#fff0d8"
-        shadow-mapSize-width={2048}
-        shadow-mapSize-height={2048}
+        key={tier.shadowSize}
+        shadow-mapSize-width={tier.shadowSize}
+        shadow-mapSize-height={tier.shadowSize}
         shadow-camera-left={-6}
         shadow-camera-right={6}
         shadow-camera-top={6}
@@ -1817,7 +1795,7 @@ function SkyWheel() {
   const sunMaterials = useRef([]);
   const moonMaterials = useRef([]);
   const starMaterial = useRef();
-  const sunHalo = useMemo(() => radialTexture([[0, 'rgba(255,240,190,0.95)'], [0.25, 'rgba(255,214,140,0.55)'], [1, 'rgba(255,190,110,0)']]), []);
+  const sunHalo = useMemo(() => radialTexture([[0, 'rgba(255,244,214,0.9)'], [0.18, 'rgba(255,226,170,0.45)'], [0.5, 'rgba(255,210,150,0.12)'], [1, 'rgba(255,200,140,0)']]), []);
   const moonHalo = useMemo(() => radialTexture([[0, 'rgba(210,225,255,0.55)'], [1, 'rgba(160,180,255,0)']]), []);
   const moonMap = useMemo(() => moonTexture(), []);
 
@@ -1861,8 +1839,8 @@ function SkyWheel() {
     const sunHeight = 1 - night;
     sunMaterials.current.forEach((material) => { if (material) material.opacity = THREE.MathUtils.clamp(sunHeight * 1.6 - 0.3, 0, 1); });
     moonMaterials.current.forEach((material) => { if (material) material.opacity = THREE.MathUtils.clamp(night * 1.6 - 0.3, 0, 1); });
-    if (starMaterial.current) starMaterial.current.opacity = THREE.MathUtils.clamp(night * 1.3 - 0.25, 0, 1) * (0.85 + 0.15 * Math.sin(clock.elapsedTime * 2.1));
-    if (sunGroup.current) sunGroup.current.rotation.z = -wheel.current.rotation.z + clock.elapsedTime * 0.15;
+    if (starMaterial.current) starMaterial.current.opacity = THREE.MathUtils.clamp(night * 1.3 - 0.25, 0, 1) * (0.92 + 0.08 * Math.sin(clock.elapsedTime * 0.8));
+    if (sunGroup.current) sunGroup.current.rotation.z = -wheel.current.rotation.z;
     if (moonGroup.current) moonGroup.current.rotation.z = -wheel.current.rotation.z;
   });
 
@@ -1874,15 +1852,9 @@ function SkyWheel() {
       <Interactive label={theme === 'day' ? 'Switch to night' : 'Night mode is on'} onSelect={toggleTheme} position={sunOffset} labelOffset={[0, -1.5, 0]}>
         <group ref={sunGroup}>
           <mesh>
-            <circleGeometry args={[0.72, 40]} />
-            <meshBasicMaterial ref={(material) => { sunMaterials.current[0] = material; }} color="#ffe08a" transparent toneMapped={false} />
+            <circleGeometry args={[0.6, 48]} />
+            <meshBasicMaterial ref={(material) => { sunMaterials.current[0] = material; }} color="#fff1cf" transparent toneMapped={false} />
           </mesh>
-          {Array.from({ length: 10 }, (_, ray) => (
-            <mesh key={ray} rotation={[0, 0, (ray / 10) * Math.PI * 2]} position={[Math.cos((ray / 10) * Math.PI * 2) * 1.02, Math.sin((ray / 10) * Math.PI * 2) * 1.02, 0]}>
-              <planeGeometry args={[0.34, 0.1]} />
-              <meshBasicMaterial ref={(material) => { sunMaterials.current[ray + 2] = material; }} color="#ffd36b" transparent toneMapped={false} />
-            </mesh>
-          ))}
           <mesh position={[0, 0, -0.05]}>
             <planeGeometry args={[4.4, 4.4]} />
             <meshBasicMaterial ref={(material) => { sunMaterials.current[1] = material; }} map={sunHalo} transparent depthWrite={false} toneMapped={false} />
@@ -1952,8 +1924,9 @@ function WindowLight() {
   const patchUniforms = useMemo(() => ({ uColor: { value: new THREE.Color('#ffe2a8') }, uStrength: { value: 0.5 } }), []);
   const dayColor = useMemo(() => new THREE.Color('#ffd89a'), []);
   const moonColor = useMemo(() => new THREE.Color('#9fb6ff'), []);
+  const beamColor = useMemo(() => new THREE.Color(), []);
   const dust3 = useMemo(() => {
-    const count = 40;
+    const count = 22;
     const positions = new Float32Array(count * 3);
     const seeds = new Float32Array(count);
     for (let index = 0; index < count; index += 1) {
@@ -1973,7 +1946,7 @@ function WindowLight() {
 
   useFrame(({ clock }) => {
     const night = nightRef.current.value;
-    const color = dayColor.clone().lerp(moonColor, night);
+    const color = beamColor.copy(dayColor).lerp(moonColor, night);
     beamUniforms.uColor.value.copy(color);
     beamUniforms.uStrength.value = THREE.MathUtils.lerp(0.22, 0.09, night);
     patchUniforms.uColor.value.copy(color);
@@ -1983,7 +1956,7 @@ function WindowLight() {
       spot.current.color.copy(color);
     }
     if (dust.current) {
-      dust.current.material.opacity = THREE.MathUtils.lerp(0.85, 0.25, night);
+      dust.current.material.opacity = THREE.MathUtils.lerp(0.4, 0.12, night);
       if (!reducedMotion) {
         const array = dust3.geometry.attributes.position.array;
         const time = clock.elapsedTime;
@@ -2022,7 +1995,7 @@ function WindowLight() {
         />
       </mesh>
       <points ref={dust} geometry={dust3.geometry}>
-        <pointsMaterial color="#fff3cf" size={2.4} sizeAttenuation={false} transparent opacity={0.85} depthWrite={false} blending={THREE.AdditiveBlending} />
+        <pointsMaterial color="#fff3cf" size={1.6} sizeAttenuation={false} transparent opacity={0.4} depthWrite={false} blending={THREE.AdditiveBlending} />
       </points>
       <primitive object={target} position={center} />
       <spotLight
@@ -2172,85 +2145,7 @@ function DeskPc() {
 }
 
 /* ------------------------------------------------------------------ */
-/* Firefly (night only) with a fading light trail                       */
-/* ------------------------------------------------------------------ */
-
-function Firefly() {
-  const { nightRef, reducedMotion } = useRoom();
-  const body = useRef();
-  const glow = useRef();
-  const core = useRef();
-  const halo = useRef();
-  const zoom = useRef(0);
-  const trail = useRef();
-  const { scene } = useThree();
-  const anchor = useMemo(() => new THREE.Object3D(), []);
-  const anchorRef = useRef(anchor);
-  const [trailReady, setTrailReady] = useState(false);
-  const world = useMemo(() => new THREE.Vector3(), []);
-  const haloMap = useMemo(() => radialTexture([[0, 'rgba(240,255,170,1)'], [0.3, 'rgba(210,255,120,0.45)'], [1, 'rgba(190,255,100,0)']], 64), []);
-  useFrame(({ clock }, delta) => {
-    const time = reducedMotion ? 0 : clock.elapsedTime;
-    zoom.current = Math.max(0, zoom.current - delta);
-    const speed = 1 + zoom.current * 2.2;
-    const t = time * 0.55 * speed + (zoom.current > 0 ? zoom.current * 4 : 0);
-    if (body.current) {
-      body.current.position.set(
-        0.4 + Math.sin(t * 0.71) * 1.9 + Math.sin(t * 1.9) * 0.25,
-        1.65 + Math.sin(t * 0.93 + 1.2) * 0.65 + Math.sin(t * 2.7) * 0.08,
-        0.3 + Math.sin(t * 0.53 + 2.1) * 1.9 + Math.cos(t * 1.6) * 0.25,
-      );
-    }
-    if (body.current) {
-      body.current.getWorldPosition(world);
-      anchor.position.copy(world);
-      if (!trailReady && !reducedMotion) setTrailReady(true);
-    }
-    const night = nightRef.current.value;
-    const blink = 0.65 + 0.35 * Math.sin(time * 3.1) * Math.sin(time * 1.3 + 0.5);
-    const strength = Math.max(0, night * 1.4 - 0.4) * (blink + zoom.current);
-    if (glow.current) glow.current.intensity = strength * 0.9;
-    if (core.current) core.current.opacity = Math.min(1, strength * 1.3);
-    if (halo.current) halo.current.opacity = Math.min(1, strength);
-    const material = trail.current?.material;
-    if (material) {
-      if (!material.transparent) {
-        material.transparent = true;
-        material.depthWrite = false;
-        material.blending = THREE.AdditiveBlending;
-        material.needsUpdate = true;
-      }
-      material.opacity = Math.min(1, strength * 0.8);
-    }
-  });
-  return (
-    <>
-      {createPortal(<primitive object={anchor} />, scene)}
-      {trailReady && (
-        <Trail ref={trail} target={anchorRef} width={0.9} length={7} color="#e9ff8a" attenuation={(width) => width * width} decay={1.2} />
-      )}
-    <group ref={body}>
-      <Interactive label="Catch the firefly" onSelect={() => { zoom.current = 1.4; }} labelOffset={[0, 0.25, 0]}>
-        <mesh>
-          <sphereGeometry args={[0.028, 10, 8]} />
-          <meshBasicMaterial ref={core} color="#f4ffb0" transparent toneMapped={false} />
-        </mesh>
-        <mesh>
-          <sphereGeometry args={[0.2, 8, 6]} />
-          <meshBasicMaterial transparent opacity={0} depthWrite={false} colorWrite={false} />
-        </mesh>
-      </Interactive>
-      <sprite scale={[0.42, 0.42, 1]}>
-        <spriteMaterial ref={halo} map={haloMap} transparent depthWrite={false} blending={THREE.AdditiveBlending} toneMapped={false} />
-      </sprite>
-      <pointLight ref={glow} intensity={0.8} distance={1.6} decay={2} color="#d8ff7a" />
-    </group>
-    </>
-  );
-}
-
-/* ------------------------------------------------------------------ */
-/* Actors: the person at the desk and the helper robot                   */
+/* Actors: the person at the desk                                       */
 /* ------------------------------------------------------------------ */
 
 
@@ -2295,27 +2190,28 @@ function DeskMouse() {
   );
 }
 
+// Steam over the coffee while it sits on the desk. The mug itself belongs to the person (room/Human.jsx), so there
+// is only ever one mug: on the desk or in his hand.
 function DeskMug() {
   const ref = useRef();
   const steam = useRef();
   useFrame(({ clock }) => {
     if (ref.current) ref.current.visible = !actors.human.mugInHand;
-    if (steam.current) {
+    if (steam.current && ref.current?.visible) {
       steam.current.children.forEach((wisp, index) => {
-        const t = (clock.elapsedTime * 0.35 + index / 3) % 1;
-        wisp.position.set(Math.sin(t * 6 + index) * 0.012, 0.08 + t * 0.16, 0);
-        wisp.material.opacity = Math.sin(t * Math.PI) * 0.22;
+        const t = (clock.elapsedTime * 0.3 + index / 3) % 1;
+        wisp.position.set(Math.sin(t * 5 + index) * 0.01, 0.13 + t * 0.16, 0);
+        wisp.material.opacity = Math.sin(t * Math.PI) * 0.16;
         wisp.scale.setScalar(0.6 + t * 0.9);
       });
     }
   });
   return (
     <group ref={ref} position={MUG_HOME}>
-      <Mug position={[0, 0.055, 0]} color="#e8e2d8" rotation={-1.1} />
       <group ref={steam}>
         {[0, 1, 2].map((index) => (
           <mesh key={index}>
-            <sphereGeometry args={[0.018, 10, 8]} />
+            <sphereGeometry args={[0.018, 8, 6]} />
             <meshBasicMaterial color="#ffffff" transparent opacity={0} depthWrite={false} />
           </mesh>
         ))}
@@ -2324,348 +2220,145 @@ function DeskMug() {
   );
 }
 
-/* ---------- Knowledge graph hologram ---------- */
+/* ---------- AI lab: a standing display with the knowledge graph ---------- */
 
-const GRAPH_LABELS = ['JAZZ', 'Qline', 'AI agents', 'Automation', 'MCP', 'FlowPilot', 'Cortex', 'Chrauto', 'Web apps', 'Android', 'Make.com', 'Postgres', 'Kotlin', 'React'];
+// The graph is drawn into a canvas texture (one draw call) instead of dozens of meshes and text labels. Node names
+// are real projects and tools from this portfolio; the layout is a slowly turning 3D sphere projected to 2D.
+const GRAPH_LABELS = ['Jazz', 'Qline', 'Unified Connector', 'Cortex', 'Chrauto AI', 'FlowPilot', 'TaskFlow', 'Sapphire', 'Make.com', 'Claude', 'Gemini', 'Android', 'MCP', 'Webhooks'];
+const GRAPH_ACCENT = '#3fbf9b';
+const AI_LAB = new THREE.Vector3(2.42, 0, 2.2);
 
-function useGraph(count, radius, seed) {
-  return useMemo(() => {
-    const random = seeded(seed);
-    const nodes = [new THREE.Vector3(0, 0, 0)];
-    for (let i = 1; i < count; i += 1) {
-      // Fibonacci sphere, jittered, so nodes are spread evenly in a ball.
-      const y = 1 - (i / (count - 1)) * 2;
-      const r = Math.sqrt(1 - y * y);
-      const theta = i * 2.399963;
-      const scale = radius * (0.55 + random() * 0.45);
-      nodes.push(new THREE.Vector3(Math.cos(theta) * r * scale, y * scale * 0.8, Math.sin(theta) * r * scale));
-    }
-    const pairs = [];
-    nodes.forEach((node, index) => {
-      if (index === 0) return;
-      if (index < 9) pairs.push([0, index]);
-      const nearest = nodes.map((other, j) => [j, node.distanceTo(other)]).filter(([j]) => j !== index && j !== 0).sort((a, b) => a[1] - b[1]).slice(0, 2);
-      nearest.forEach(([j]) => { if (index < j) pairs.push([index, j]); });
-    });
-    const positions = new Float32Array(pairs.length * 6);
-    pairs.forEach(([a, b], k) => {
-      nodes[a].toArray(positions, k * 6);
-      nodes[b].toArray(positions, k * 6 + 3);
-    });
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    return { nodes, geometry };
-  }, [count, radius, seed]);
-}
-
-function KnowledgeGraph({ radius = 0.55, count = 26, labels = true, seed = 7, groupRef, color = '#22b896' }) {
-  const { nodes, geometry } = useGraph(count, radius, seed);
-  const spin = useRef();
-  const pulse = useRef();
-  useFrame(({ clock }, delta) => {
-    if (spin.current) spin.current.rotation.y += delta * 0.25;
-    if (pulse.current) pulse.current.scale.setScalar(1 + Math.sin(clock.elapsedTime * 2.4) * 0.12);
+function buildGraph(count = 30, seed = 7) {
+  const random = seeded(seed);
+  const nodes = [new THREE.Vector3(0, 0, 0)];
+  for (let i = 1; i < count; i += 1) {
+    const y = 1 - (i / (count - 1)) * 2;
+    const r = Math.sqrt(1 - y * y);
+    const theta = i * 2.399963;
+    const scale = 0.55 + random() * 0.45;
+    nodes.push(new THREE.Vector3(Math.cos(theta) * r * scale, y * scale * 0.85, Math.sin(theta) * r * scale));
+  }
+  const pairs = [];
+  nodes.forEach((node, index) => {
+    if (index === 0) return;
+    if (index < GRAPH_LABELS.length) pairs.push([0, index]);
+    nodes.map((other, j) => [j, node.distanceTo(other)]).filter(([j]) => j !== index && j !== 0).sort((x, y) => x[1] - y[1]).slice(0, 2)
+      .forEach(([j]) => { if (index < j) pairs.push([index, j]); });
   });
-  return (
-    <group ref={groupRef}>
-      <group ref={spin}>
-        <lineSegments geometry={geometry}>
-          <lineBasicMaterial color={color} transparent opacity={0.7} depthWrite={false} toneMapped={false} />
-        </lineSegments>
-        <Instances limit={count - 1} castShadow={false} receiveShadow={false}>
-          <sphereGeometry args={[1, 10, 8]} />
-          <meshBasicMaterial color="#3fe0bb" transparent opacity={0.95} depthWrite={false} toneMapped={false} />
-          {nodes.slice(1).map((node, index) => (
-            <Instance key={index} position={node} scale={index < 8 ? radius * 0.05 : radius * 0.03} />
-          ))}
-        </Instances>
-        <mesh ref={pulse}>
-          <sphereGeometry args={[radius * 0.09, 18, 14]} />
-          <meshBasicMaterial color="#ff9a55" transparent opacity={0.95} depthWrite={false} toneMapped={false} />
-        </mesh>
-        {labels && GRAPH_LABELS.map((label, index) => (
-          <Billboard key={label} position={nodes[index].clone().multiplyScalar(index === 0 ? 1 : 1.08).add(new THREE.Vector3(0, index === 0 ? 0.09 : 0.05, 0))}>
-            <Text font={FONT_MEDIUM} fontSize={index === 0 ? 0.075 : 0.052} color={index === 0 ? '#7a2e10' : '#0d3f35'} anchorX="center" anchorY="bottom" outlineWidth={0.006} outlineColor="#ffffff" fillOpacity={0.95}>
-              {label}
-            </Text>
-          </Billboard>
-        ))}
-      </group>
-      {/* Faint shell so the graph reads as a projection */}
-      <mesh>
-        <sphereGeometry args={[radius * 1.18, 32, 20]} />
-        <meshBasicMaterial color={color} transparent opacity={0.07} depthWrite={false} side={THREE.BackSide} toneMapped={false} />
-      </mesh>
-    </group>
-  );
+  return { nodes, pairs };
 }
 
-/* ---------- Robot ---------- */
+function GraphDisplay({ width = 0.84, height = 0.5 }) {
+  const { reducedMotion, phaseRef, quality } = useRoom();
+  const graph = useMemo(() => buildGraph(), []);
+  const projected = useMemo(() => graph.nodes.map(() => ({ x: 0, y: 0, z: 0 })), [graph]);
+  const { canvas, texture } = useMemo(() => {
+    const element = document.createElement('canvas');
+    element.width = 512;
+    element.height = Math.round(512 * (height / width));
+    const map = new THREE.CanvasTexture(element);
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.anisotropy = 4;
+    return { canvas: element, texture: map };
+  }, [width, height]);
+  useEffect(() => () => texture.dispose(), [texture]);
+  const clock = useRef({ angle: 0.6, last: -1 });
 
-const ROBOT_DOCK = new THREE.Vector3(2.25, 0, 1.8);
-const ROBOT_DOCK_HOVER = new THREE.Vector3(2.25, 0.72, 1.8);
-const ROBOT_PATH = [
-  new THREE.Vector3(1.5, 1.55, 1.7),
-  new THREE.Vector3(2.1, 1.75, -0.6),
-  new THREE.Vector3(0.9, 2.0, -1.7),
-  new THREE.Vector3(-0.4, 1.7, -0.1),
-  'help',
-  new THREE.Vector3(-0.9, 1.5, 1.6),
-  new THREE.Vector3(0.5, 1.35, 2.2),
-  new THREE.Vector3(2.25, 1.1, 1.8),
-  'help',
-];
-const ROBOT_HELP = new THREE.Vector3(-1.92, 1.68, 0.32);
-const ROBOT_ACCENT = '#6fe3c8';
-
-function DockPad() {
-  const ring = useRef();
-  const { phaseRef } = useRoom();
-  useFrame(({ clock }) => {
-    if (ring.current) ring.current.emissiveIntensity = (phaseRef.current === 'ai' ? 2.2 : 1.1) + Math.sin(clock.elapsedTime * 2) * 0.3;
-  });
-  return (
-    <group position={ROBOT_DOCK.toArray()}>
-      <mesh position={[0, 0.03, 0]} castShadow receiveShadow>
-        <cylinderGeometry args={[0.34, 0.37, 0.06, 40]} />
-        <meshStandardMaterial color="#e7e5e0" roughness={0.35} metalness={0.1} />
-      </mesh>
-      <mesh position={[0, 0.062, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-        <ringGeometry args={[0.22, 0.25, 48]} />
-        <meshStandardMaterial ref={ring} color={ROBOT_ACCENT} emissive={ROBOT_ACCENT} emissiveIntensity={1.2} toneMapped={false} />
-      </mesh>
-      <mesh position={[0, 0.063, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-        <circleGeometry args={[0.2, 40]} />
-        <meshStandardMaterial color="#2a2c30" roughness={0.4} metalness={0.4} />
-      </mesh>
-      <Text font={FONT_MEDIUM} position={[0, 0.034, 0.372]} fontSize={0.03} color="#6a645c" anchorX="center" anchorY="middle" letterSpacing={0.25}>
-        AI LAB · DOCK
-      </Text>
-    </group>
-  );
-}
-
-function Robot() {
-  const { reducedMotion, phaseRef, goTo } = useRoom();
-  const root = useRef();
-  const body = useRef();
-  const headRef = useRef();
-  const eyes = useRef();
-  const antenna = useRef();
-  const thruster = useRef();
-  const armL = useRef();
-  const armR = useRef();
-  const bigGraph = useRef();
-  const smallGraph = useRef();
-  const beam = useRef();
-  const shadow = useRef();
-  const shadowMap = useMemo(() => radialTexture([[0, 'rgba(40,34,30,0.45)'], [1, 'rgba(40,34,30,0)']]), []);
-  const state = useRef({ index: 0, wait: 0, mode: 'roam', helpT: 0, spin: 0, yaw: 0, velocity: new THREE.Vector3(), blink: 0, graph: 0, mini: 0 });
-
-  const onClick = useCallback(() => {
-    state.current.spin = 1;
-    getLofi()?.beep();
-    goTo('ai');
-  }, [goTo]);
-
-  useFrame(({ clock }, rawDelta) => {
-    const delta = Math.min(rawDelta, 0.1);
-    const s = state.current;
-    const time = clock.elapsedTime;
-    if (!root.current) return;
-    const position = root.current.position;
-    const stop = phaseRef.current;
-
-    // Pick the current target.
-    let target;
-    let hold = false;
-    if (stop === 'ai' || reducedMotion) {
-      s.mode = 'dock';
-      target = ROBOT_DOCK_HOVER;
-      hold = true;
-    } else {
-      if (s.mode === 'dock') { s.mode = 'roam'; s.index = 0; }
-      const step = ROBOT_PATH[s.index % ROBOT_PATH.length];
-      if (step === 'help') {
-        if (!actors.human.atDesk) { s.index += 1; target = position; } else { s.mode = 'help'; target = ROBOT_HELP; }
-      } else {
-        s.mode = 'roam';
-        target = step;
+  useFrame((state, delta) => {
+    const c = clock.current;
+    const focused = phaseRef.current === 'ai';
+    // Redraw at a modest rate: fast enough to look smooth, cheap enough for a phone.
+    const interval = focused ? (quality === 'low' ? 1 / 20 : 1 / 30) : (quality === 'low' ? 1 / 6 : 1 / 12);
+    if (!reducedMotion) c.angle += delta * 0.18;
+    if (state.clock.elapsedTime - c.last < interval && c.last >= 0) return;
+    c.last = state.clock.elapsedTime;
+    const ctx = canvas.getContext('2d');
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.fillStyle = '#101315';
+    ctx.fillRect(0, 0, w, h);
+    // Header
+    ctx.fillStyle = '#7f8a86';
+    ctx.font = '500 15px "Space Grotesk", system-ui, sans-serif';
+    ctx.fillText('KNOWLEDGE GRAPH', 22, 34);
+    ctx.fillStyle = GRAPH_ACCENT;
+    ctx.beginPath(); ctx.arc(w - 28, 29, 4, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    ctx.fillRect(22, 48, w - 44, 1);
+    // Project the nodes
+    const cx = w / 2;
+    const cy = h * 0.53;
+    const radius = Math.min(w * 0.36, h * 0.42);
+    const sin = Math.sin(c.angle);
+    const cos = Math.cos(c.angle);
+    graph.nodes.forEach((node, index) => {
+      const x = node.x * cos - node.z * sin;
+      const z = node.x * sin + node.z * cos;
+      const perspective = 1 / (1.9 - z * 0.45);
+      projected[index].x = cx + x * radius * perspective * 2.5;
+      projected[index].y = cy + node.y * radius * perspective * 2.2;
+      projected[index].z = z;
+    });
+    ctx.lineWidth = 1;
+    graph.pairs.forEach(([a, b]) => {
+      const depth = (projected[a].z + projected[b].z) / 2;
+      ctx.strokeStyle = `rgba(63, 191, 155, ${0.12 + (depth + 1) * 0.14})`;
+      ctx.beginPath();
+      ctx.moveTo(projected[a].x, projected[a].y);
+      ctx.lineTo(projected[b].x, projected[b].y);
+      ctx.stroke();
+    });
+    const order = projected.map((_, index) => index).sort((a, b) => projected[a].z - projected[b].z);
+    order.forEach((index) => {
+      const p = projected[index];
+      const near = (p.z + 1) / 2;
+      const size = index === 0 ? 7 : index < GRAPH_LABELS.length ? 4.2 : 2.6;
+      ctx.fillStyle = index === 0 ? '#e58a5c' : `rgba(${Math.round(120 + near * 80)}, ${Math.round(210 + near * 35)}, ${Math.round(190 + near * 30)}, ${0.45 + near * 0.55})`;
+      ctx.beginPath(); ctx.arc(p.x, p.y, size * (0.8 + near * 0.4), 0, Math.PI * 2); ctx.fill();
+      if (index < GRAPH_LABELS.length && near > 0.35) {
+        ctx.fillStyle = `rgba(226, 232, 229, ${Math.min(1, (near - 0.35) * 2.2)})`;
+        ctx.font = `${index === 0 ? 600 : 500} ${index === 0 ? 16 : 13}px "Space Grotesk", system-ui, sans-serif`;
+        ctx.fillText(GRAPH_LABELS[index], p.x + size + 5, p.y + 4);
       }
-    }
-
-    tmpA.subVectors(target, position);
-    const distance = tmpA.length();
-    const arrived = distance < 0.06;
-    if (!hold && arrived) {
-      s.wait += delta;
-      const pause = s.mode === 'help' ? 7 : 1.2;
-      if (s.wait > pause) { s.wait = 0; s.index += 1; }
-    }
-    // Smooth seek with a speed limit.
-    const maxSpeed = s.mode === 'dock' ? 1.1 : 0.55;
-    tmpB.copy(tmpA).normalize().multiplyScalar(Math.min(maxSpeed, distance * 1.6));
-    s.velocity.lerp(tmpB, 1 - Math.pow(0.02, delta));
-    if (reducedMotion) position.copy(target);
-    else position.addScaledVector(s.velocity, delta);
-    const bob = reducedMotion ? 0 : Math.sin(time * 2.1) * 0.035;
-
-    // Face the direction of travel, or the person while helping, or the viewer at the dock.
-    let desiredYaw = s.yaw;
-    if (s.velocity.lengthSq() > 0.01) desiredYaw = Math.atan2(s.velocity.x, s.velocity.z);
-    if (arrived && s.mode === 'help') desiredYaw = Math.atan2(actors.human.head.x - position.x, actors.human.head.z - position.z);
-    if (s.mode === 'dock' && distance < 0.3) desiredYaw = 0.3;
-    s.yaw = angleLerp(s.yaw, desiredYaw, 1 - Math.pow(0.02, delta));
-    s.spin = Math.max(0, s.spin - delta * 0.9);
-    root.current.rotation.y = s.yaw + (s.spin > 0 ? smooth(1 - s.spin) * Math.PI * 2 : 0);
-    if (body.current) {
-      body.current.position.y = bob;
-      // Lean into the motion.
-      tmpC.copy(s.velocity).applyAxisAngle(UP, -s.yaw);
-      body.current.rotation.x = THREE.MathUtils.clamp(tmpC.z * 0.35, -0.3, 0.3);
-      body.current.rotation.z = THREE.MathUtils.clamp(-tmpC.x * 0.35, -0.3, 0.3);
-    }
-    if (headRef.current) headRef.current.rotation.y = Math.sin(time * 0.7) * 0.25 * (s.mode === 'roam' ? 1 : 0.3);
-    // Blink.
-    s.blink -= delta;
-    if (s.blink < -3.2) s.blink = 0.14;
-    if (eyes.current) eyes.current.scale.y = s.blink > 0 ? 0.15 : 1;
-    if (antenna.current) antenna.current.emissiveIntensity = 1.5 + Math.sin(time * 4) * 0.8;
-    if (thruster.current) {
-      thruster.current.scale.set(1, 0.85 + Math.sin(time * 22) * 0.08 + s.velocity.length() * 0.4, 1);
-      thruster.current.material.opacity = 0.55 + Math.sin(time * 18) * 0.08;
-    }
-    const helping = s.mode === 'help' && arrived;
-    actors.robot.helping = helping;
-    actors.robot.position.copy(position);
-    if (armL.current) armL.current.rotation.x = helping ? -1.1 + Math.sin(time * 3) * 0.08 : Math.sin(time * 1.6) * 0.15;
-    if (armR.current) armR.current.rotation.x = Math.sin(time * 1.6 + 1) * 0.15;
-
-    // Holograms: a big knowledge graph at the dock, a small one when helping at the desk.
-    const docked = s.mode === 'dock' && distance < 0.25;
-    s.graph += ((docked ? 1 : 0) - s.graph) * (1 - Math.pow(0.03, delta));
-    s.mini += ((helping ? 1 : 0) - s.mini) * (1 - Math.pow(0.02, delta));
-    if (bigGraph.current) {
-      bigGraph.current.visible = s.graph > 0.02;
-      bigGraph.current.scale.setScalar(Math.max(0.001, easeOutBack(Math.min(1, s.graph))));
-      bigGraph.current.position.set(position.x, position.y + 1.2 + bob, position.z);
-    }
-    if (beam.current) {
-      beam.current.visible = s.graph > 0.02;
-      beam.current.material.opacity = 0.13 * s.graph;
-      beam.current.position.set(position.x, position.y + 0.7 + bob, position.z);
-      beam.current.scale.set(s.graph, s.graph, s.graph);
-    }
-    if (smallGraph.current) {
-      smallGraph.current.visible = s.mini > 0.02;
-      tmpC.subVectors(actors.human.head, position).multiplyScalar(0.45).add(position);
-      smallGraph.current.position.set(tmpC.x, position.y + 0.12, tmpC.z);
-      smallGraph.current.scale.setScalar(Math.max(0.001, s.mini));
-    }
-    if (shadow.current) {
-      shadow.current.position.set(position.x, 0.02, position.z);
-      const height = position.y;
-      shadow.current.scale.setScalar(0.5 + height * 0.15);
-      shadow.current.material.opacity = THREE.MathUtils.clamp(1.2 - height * 0.35, 0.15, 0.8);
-    }
-    if (typeof window !== 'undefined' && window.__tourDebug) window.__tourDebug.robot = { mode: s.mode, x: +position.x.toFixed(2), y: +position.y.toFixed(2), z: +position.z.toFixed(2), graph: +s.graph.toFixed(2) };
+    });
+    // Footer
+    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    ctx.fillRect(22, h - 52, w - 44, 1);
+    ctx.fillStyle = '#7f8a86';
+    ctx.font = '500 13px "Space Grotesk", system-ui, sans-serif';
+    ctx.fillText('Projects · tools · notes', 22, h - 26);
+    texture.needsUpdate = true;
   });
-
-  const shell = <meshPhysicalMaterial color="#f1f1ee" roughness={0.28} metalness={0.05} clearcoat={0.8} clearcoatRoughness={0.25} />;
   return (
-    <group>
-      <DockPad />
-      <mesh ref={shadow} rotation={[-Math.PI / 2, 0, 0]}>
-        <planeGeometry args={[1, 1]} />
-        <meshBasicMaterial map={shadowMap} transparent depthWrite={false} toneMapped={false} />
-      </mesh>
-      <group ref={root} position={ROBOT_PATH[0].toArray()}>
-        <Interactive label="Ask the AI assistant" onSelect={onClick} labelOffset={[0, 0.75, 0]}>
-          <group ref={body}>
-            {/* Capsule body with a glowing waist ring */}
-            <mesh castShadow>
-              <capsuleGeometry args={[0.13, 0.12, 8, 24]} />
-              {shell}
-            </mesh>
-            <mesh rotation={[Math.PI / 2, 0, 0]} position={[0, -0.01, 0]}>
-              <torusGeometry args={[0.133, 0.011, 10, 40]} />
-              <meshStandardMaterial color={ROBOT_ACCENT} emissive={ROBOT_ACCENT} emissiveIntensity={1.6} toneMapped={false} />
-            </mesh>
-            {/* Chest panel */}
-            <mesh position={[0, 0.03, 0.128]} rotation={[0, 0, 0]}>
-              <circleGeometry args={[0.035, 24]} />
-              <meshStandardMaterial color="#20262a" emissive={ROBOT_ACCENT} emissiveIntensity={0.35} roughness={0.3} />
-            </mesh>
-            {/* Arms */}
-            {[[armL, 1], [armR, -1]].map(([ref, side]) => (
-              <group key={side} ref={ref} position={[side * 0.15, 0.06, 0]}>
-                <mesh position={[side * 0.02, -0.07, 0.01]} rotation={[0, 0, side * 0.18]} castShadow>
-                  <capsuleGeometry args={[0.028, 0.1, 6, 12]} />
-                  {shell}
-                </mesh>
-              </group>
-            ))}
-            {/* Head with visor face */}
-            <group ref={headRef} position={[0, 0.3, 0]}>
-              <RoundedBox args={[0.3, 0.21, 0.24]} radius={0.075} smoothness={4} castShadow>
-                {shell}
-              </RoundedBox>
-              <RoundedBox args={[0.25, 0.135, 0.02]} radius={0.05} smoothness={3} position={[0, -0.002, 0.115]}>
-                <meshPhysicalMaterial color="#101418" roughness={0.12} metalness={0.4} clearcoat={1} />
-              </RoundedBox>
-              <group ref={eyes} position={[0, 0.0, 0.127]}>
-                {[-0.055, 0.055].map((x) => (
-                  <mesh key={x} position={[x, 0, 0]}>
-                    <capsuleGeometry args={[0.016, 0.022, 4, 10]} />
-                    <meshBasicMaterial color="#9ff7e3" toneMapped={false} />
-                  </mesh>
-                ))}
-              </group>
-              {[-1, 1].map((side) => (
-                <group key={side} position={[side * 0.152, 0, 0]} rotation={[0, 0, Math.PI / 2]}>
-                  <mesh>
-                    <cylinderGeometry args={[0.045, 0.045, 0.03, 24]} />
-                    <meshStandardMaterial color="#d9dbdc" roughness={0.3} metalness={0.3} />
-                  </mesh>
-                  <mesh position={[0, side * 0.016, 0]}>
-                    <torusGeometry args={[0.03, 0.006, 8, 24]} />
-                    <meshStandardMaterial color={ROBOT_ACCENT} emissive={ROBOT_ACCENT} emissiveIntensity={1.2} toneMapped={false} />
-                  </mesh>
-                </group>
-              ))}
-              <mesh position={[0.06, 0.15, 0]}>
-                <cylinderGeometry args={[0.005, 0.006, 0.1, 8]} />
-                <meshStandardMaterial color="#9a9da2" metalness={0.8} roughness={0.3} />
-              </mesh>
-              <mesh position={[0.06, 0.205, 0]}>
-                <sphereGeometry args={[0.018, 14, 10]} />
-                <meshStandardMaterial ref={antenna} color="#ffb37a" emissive="#ff9a55" emissiveIntensity={1.5} toneMapped={false} />
-              </mesh>
-            </group>
-            {/* Hover ring and thruster glow */}
-            <mesh position={[0, -0.22, 0]} rotation={[Math.PI / 2, 0, 0]}>
-              <torusGeometry args={[0.075, 0.012, 10, 32]} />
-              <meshStandardMaterial color="#c9cbcf" metalness={0.7} roughness={0.25} />
-            </mesh>
-            <mesh ref={thruster} position={[0, -0.3, 0]} rotation={[Math.PI, 0, 0]}>
-              <coneGeometry args={[0.06, 0.16, 20, 1, true]} />
-              <meshBasicMaterial color={ROBOT_ACCENT} transparent opacity={0.55} blending={THREE.AdditiveBlending} depthWrite={false} side={THREE.DoubleSide} toneMapped={false} />
-            </mesh>
-            {/* Invisible, generous hit area */}
-            <mesh position={[0, 0.1, 0]}>
-              <sphereGeometry args={[0.32, 10, 8]} />
-              <meshBasicMaterial transparent opacity={0} depthWrite={false} />
-            </mesh>
-          </group>
-        </Interactive>
-      </group>
-      {/* Projector beam and holograms live in room space so they don't spin with the robot */}
-      <mesh ref={beam} visible={false}>
-        <cylinderGeometry args={[0.5, 0.06, 0.95, 32, 1, true]} />
-        <meshBasicMaterial color={ROBOT_ACCENT} transparent opacity={0} depthWrite={false} side={THREE.DoubleSide} toneMapped={false} />
-      </mesh>
-      <KnowledgeGraph groupRef={bigGraph} radius={0.58} count={28} />
-      <KnowledgeGraph groupRef={smallGraph} radius={0.16} count={14} labels={false} seed={3} />
+    <mesh position={[0, 0, 0.018]}>
+      <planeGeometry args={[width, height]} />
+      <meshBasicMaterial map={texture} toneMapped={false} />
+    </mesh>
+  );
+}
+
+// A low walnut console in the front corner with a display on a slim stand and the home server beside it. It is kept
+// low so it never blocks the room in the overview.
+function AiLab() {
+  const { goTo } = useRoom();
+  return (
+    <group position={AI_LAB.toArray()} rotation={[0, -0.62, 0]}>
+      <Interactive label="Open the AI lab" onSelect={() => goTo('ai')} labelOffset={[0, 1.45, 0]}>
+        <Block args={[1.0, 0.44, 0.4]} color={palette.timberDark} map={woodAcross()} roughness={0.6} position={[0, 0.28, 0]} />
+        <Block args={[0.98, 0.01, 0.005]} color="#3b2618" position={[0, 0.28, 0.201]} castShadow={false} />
+        {[-0.42, 0.42].map((x) => (
+          <Block key={x} args={[0.04, 0.06, 0.34]} color={palette.metal} metalness={0.6} roughness={0.4} position={[x, 0.03, 0]} castShadow={false} />
+        ))}
+        <MiniServer position={[0.32, 0.5, 0.02]} />
+        <Block args={[0.24, 0.012, 0.15]} color="#2b2c30" metalness={0.6} roughness={0.35} position={[-0.12, 0.506, -0.02]} />
+        <Block args={[0.045, 0.16, 0.03]} color="#2b2c30" metalness={0.6} roughness={0.35} position={[-0.12, 0.58, -0.05]} />
+        <group position={[-0.12, 0.92, -0.02]} rotation={[-0.05, 0, 0]}>
+          <RoundedBox args={[0.9, 0.56, 0.03]} radius={0.012} smoothness={2} castShadow>
+            <meshStandardMaterial color="#141517" roughness={0.4} metalness={0.3} />
+          </RoundedBox>
+          <GraphDisplay />
+        </group>
+      </Interactive>
     </group>
   );
 }
@@ -2741,10 +2434,35 @@ function FloorLamp() {
 
 const DebugPanel = lazy(() => import('./room/DebugPanel'));
 
+// Renders the shadow map only every few frames on mid-range devices. The room itself never moves, so the only
+// visible cost is a slightly delayed shadow under the person and the cat.
+function ShadowThrottle({ every }) {
+  const { gl } = useThree();
+  const frame = useRef(0);
+  useEffect(() => {
+    gl.shadowMap.autoUpdate = every <= 1;
+    gl.shadowMap.needsUpdate = true;
+    return () => { gl.shadowMap.autoUpdate = true; };
+  }, [gl, every]);
+  useFrame(() => {
+    if (every <= 1) return;
+    frame.current += 1;
+    if (frame.current % every === 0) gl.shadowMap.needsUpdate = true;
+  });
+  return null;
+}
+
 function RoomScene(props) {
-  const [dpr, setDpr] = useState(() => (typeof window === 'undefined' ? 1 : Math.min(1.25, window.devicePixelRatio || 1)));
+  const [quality, setQuality] = useState(() => (typeof window === 'undefined' ? 'medium' : detectQuality()));
+  const tier = QUALITY[quality];
+  const [antialias] = useState(() => tier.antialias);
+  const deviceDpr = typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1;
+  const [dprScale, setDprScale] = useState(1);
+  const dpr = Math.max(0.75, Math.min(tier.dpr, deviceDpr) * dprScale);
   const [debug, setDebug] = useState(false);
   useEffect(() => { setDebug(new URLSearchParams(window.location.search).has('debug')); }, []);
+  useEffect(() => { document.documentElement.dataset.quality = quality; }, [quality]);
+  const room = useMemo(() => ({ ...props.room, quality }), [props.room, quality]);
   const sky = useMemo(() => (
     <>
       <ThemeDriver />
@@ -2753,27 +2471,33 @@ function RoomScene(props) {
       <SkyWheel />
     </>
   ), []);
+  // On a sustained frame-rate drop, first lower the resolution, then step down a quality tier. Never step back up:
+  // flipping between tiers recompiles shaders and causes the very hitches this is meant to avoid.
+  const onDecline = useCallback(() => {
+    if (dprScale > 0.85) setDprScale(0.8);
+    else setQuality((value) => lowerQuality(value));
+  }, [dprScale]);
   return (
     <Canvas
       className="box-tour-canvas"
       camera={{ position: [0, 3, 18], fov: FOV, near: 0.1, far: 120 }}
       dpr={dpr}
       shadows={{ type: THREE.PCFShadowMap }}
-      gl={{ antialias: true, alpha: false, powerPreference: 'high-performance' }}
+      gl={{ antialias, alpha: false, powerPreference: 'high-performance', stencil: false }}
     >
       <color attach="background" args={['#e9dccb']} />
-      <Environment resolution={128} frames={1} environmentIntensity={0.35}>
+      <Environment resolution={quality === 'low' ? 64 : 128} frames={1} environmentIntensity={0.35}>
         <Lightformer form="rect" intensity={2} color="#fff1dc" position={[0, 6, 4]} scale={[10, 4, 1]} />
         <Lightformer form="rect" intensity={0.8} color="#e9dccb" position={[-6, 2, 0]} rotation={[0, Math.PI / 2, 0]} scale={[8, 3, 1]} />
         <Lightformer form="ring" intensity={1.2} color="#ffffff" position={[5, 3, -4]} scale={2} />
       </Environment>
-      <RoomContext.Provider value={props.room}>
+      <RoomContext.Provider value={room}>
         {sky}
         <BoxRoom {...props} />
       </RoomContext.Provider>
+      <ShadowThrottle every={tier.shadowEvery} />
       <CameraTour progressRef={props.progressRef} reducedMotion={props.reducedMotion} />
-      {/* Drop resolution on slow GPUs, raise it again (up to 1.5x) when there is headroom. */}
-      <PerformanceMonitor onDecline={() => setDpr(1)} onIncline={() => setDpr(Math.min(1.5, window.devicePixelRatio || 1))} flipflops={3} onFallback={() => setDpr(1)} />
+      <PerformanceMonitor onDecline={onDecline} flipflops={2} onFallback={() => setQuality('low')} />
       {debug && <Suspense fallback={null}><DebugPanel /></Suspense>}
     </Canvas>
   );
@@ -3165,7 +2889,7 @@ export default function ScrollRoomPortfolio() {
       <AnimatePresence mode="wait" initial={false}>
         {phase === 'overview' && (
           <motion.p key="tip" className="box-tour-tip" role="status" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 6 }} transition={{ duration: 0.3 }}>
-            Tip: hover or tap things in the room. Say hi to me at the desk, ask the robot, pet the cat, or play the record for some lo-fi. Drag to look around at any stop.
+            Tip: hover or tap things in the room. Say hi to me at the desk, open the AI lab display, pet the cat, or play the record for some lo-fi. Drag to look around at any stop.
           </motion.p>
         )}
         {phase === 'display' && (
@@ -3235,7 +2959,7 @@ export default function ScrollRoomPortfolio() {
         {phase === 'ai' && (
           <ContextCard key="ai" side="left" tag="AI lab" tagColor="#3fbf9b" labelledBy="card-ai">
             <h2 id="card-ai">AI that asks before it acts.</h2>
-            <p>The robot is projecting my knowledge graph: how my AI projects and tools connect. Everything I build with agents keeps a person in charge of the important steps.</p>
+            <p>The display shows my knowledge graph: how my AI projects and tools connect. Everything I build with agents keeps a person in charge of the important steps.</p>
             <ul className="box-tour-areas">
               {aiLab.map((item) => (
                 <li key={item.slug}>
@@ -3244,7 +2968,7 @@ export default function ScrollRoomPortfolio() {
                 </li>
               ))}
             </ul>
-            <p className="box-tour-hint">Click the robot any time to come back here. It also flies over to help at the desk.</p>
+            <p className="box-tour-hint">Click the display any time to come back here.</p>
           </ContextCard>
         )}
         {phase === 'notes' && (

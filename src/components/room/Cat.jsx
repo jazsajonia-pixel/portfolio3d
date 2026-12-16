@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { Html, useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
-import { Interactive, actors, useRoom } from './core';
+import { BlobShadow, Interactive, actors, useRoom } from './core';
 import { MODEL } from './models';
 import { CAT_SPOT } from './Bedroom';
 import { buildCat } from './catRig';
@@ -58,8 +58,6 @@ export default function Cat() {
   const gltf = useGLTF(MODEL('kitten'), false, true);
   const cat = useMemo(() => buildCat(gltf.scene), [gltf]);
   const group = useRef();
-  const hearts = useRef();
-  const zs = useRef();
   const [bubble, setBubble] = useState(null);
   const bubbleTimer = useRef(0);
   const state = useRef({ mode: 'awake', t: 0, affection: 0, blink: 0 });
@@ -137,79 +135,21 @@ export default function Cat() {
     actors.cat.napLeft = napping ? NAP - s.t : 0;
     actors.cat.position.copy(CAT_SPOT);
 
-    if (hearts.current) {
-      hearts.current.visible = petted && !reducedMotion;
-      if (hearts.current.visible) {
-        hearts.current.children.forEach((heart, index) => {
-          const phase = (time * 0.55 + index / 3) % 1;
-          heart.position.set(Math.sin(phase * 5 + index) * 0.06, 0.42 + phase * 0.35, 0);
-          heart.material.opacity = Math.sin(phase * Math.PI) * 0.9;
-          heart.scale.setScalar(0.6 + phase * 0.5);
-        });
-      }
-    }
-    if (zs.current) {
-      zs.current.visible = napping && !petted && !reducedMotion;
-      if (zs.current.visible) {
-        zs.current.children.forEach((z, index) => {
-          const phase = (time * 0.3 + index / 3) % 1;
-          z.position.set(0.05 + phase * 0.12, 0.34 + phase * 0.28, 0.06);
-          z.material.opacity = Math.sin(phase * Math.PI) * 0.8;
-          z.scale.setScalar(0.5 + phase * 0.7);
-        });
-      }
-    }
     if (typeof window !== 'undefined' && window.__tourDebug) window.__tourDebug.cat = { mode: s.mode, petted };
   });
 
-  const heartShape = useMemo(() => {
-    const shape = new THREE.Shape();
-    shape.moveTo(0, -0.03);
-    shape.bezierCurveTo(-0.05, 0.0, -0.035, 0.045, 0, 0.022);
-    shape.bezierCurveTo(0.035, 0.045, 0.05, 0.0, 0, -0.03);
-    return shape;
-  }, []);
-  const zTexture = useMemo(() => {
-    if (typeof document === 'undefined') return null;
-    const canvas = document.createElement('canvas');
-    canvas.width = 64;
-    canvas.height = 64;
-    const context = canvas.getContext('2d');
-    context.fillStyle = '#ffffff';
-    context.font = '700 48px system-ui, sans-serif';
-    context.textAlign = 'center';
-    context.textBaseline = 'middle';
-    context.fillText('z', 32, 34);
-    const texture = new THREE.CanvasTexture(canvas);
-    texture.colorSpace = THREE.SRGBColorSpace;
-    return texture;
-  }, []);
 
   if (!cat) return null;
   return (
     <group ref={group} position={CAT_SPOT.toArray()} rotation={[0, YAW, 0]}>
       <Interactive label="Pet the cat" onSelect={onPet} labelOffset={[0, 0.55, 0]}>
         <primitive object={cat.mesh} scale={SCALE} />
+        <BlobShadow size={0.42} y={0.003} />
         <mesh position={[0, 0.17, 0]}>
           <sphereGeometry args={[0.2, 10, 8]} />
           <meshBasicMaterial transparent opacity={0} depthWrite={false} colorWrite={false} />
         </mesh>
       </Interactive>
-      <group ref={hearts} visible={false}>
-        {[0, 1, 2].map((index) => (
-          <mesh key={index}>
-            <shapeGeometry args={[heartShape]} />
-            <meshBasicMaterial color="#e0607e" transparent opacity={0} side={THREE.DoubleSide} depthWrite={false} toneMapped={false} />
-          </mesh>
-        ))}
-      </group>
-      <group ref={zs} visible={false}>
-        {[0, 1, 2].map((index) => (
-          <sprite key={index}>
-            <spriteMaterial map={zTexture} color="#9fb4d8" transparent opacity={0} depthWrite={false} />
-          </sprite>
-        ))}
-      </group>
       {bubble && (
         <Html position={[0, 0.62, 0]} center zIndexRange={[26, 0]} wrapperClass="box-tour-html">
           <span className="box-tour-cat-bubble" role="status">{bubble}</span>

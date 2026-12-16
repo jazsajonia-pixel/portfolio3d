@@ -51,13 +51,19 @@ function twistAlong(bone, child, angle) {
 // Signed angle that would turn the palm normal onto `desired` around the forearm axis.
 const _n = new THREE.Vector3();
 const _f = new THREE.Vector3();
+const _hq = new THREE.Quaternion();
 function palmResidual(side, fore, hand, desired) {
   const bones = hand.userData.palm;
   const axis = _a.subVectors(worldPos(hand, _a), worldPos(fore, _b)).normalize();
-  const wrist = worldPos(hand, _b);
-  _f.subVectors(worldPos(bones.middle, _c), wrist);
-  const across = _d.subVectors(worldPos(bones.index, _d), worldPos(bones.pinky, _n));
-  if (side === 'Left') _n.crossVectors(_f, across); else _n.crossVectors(across, _f);
+  if (bones) {
+    const wrist = worldPos(hand, _b);
+    _f.subVectors(worldPos(bones.middle, _c), wrist);
+    const across = _d.subVectors(worldPos(bones.index, _d), worldPos(bones.pinky, _n));
+    if (side === 'Left') _n.crossVectors(_f, across); else _n.crossVectors(across, _f);
+  } else {
+    // Rigs without finger bones: the palm normal measured at rest, carried by the hand bone.
+    _n.copy(hand.userData.palmLocal).applyQuaternion(hand.getWorldQuaternion(_hq));
+  }
   _n.addScaledVector(axis, -_n.dot(axis)).normalize();
   _f.copy(desired).addScaledVector(axis, -desired.dot(axis));
   if (_f.lengthSq() < 1e-6) return 0;
@@ -98,10 +104,19 @@ export function createHumanRig(root) {
   const rest = new Map(list.map((bone) => [bone, { q: bone.quaternion.clone(), p: bone.position.clone() }]));
   root.updateWorldMatrix(true, true);
 
-  SIDES.forEach((side) => {
-    bones[`${side}Hand`].userData.palm = { middle: bones[`${side}HandMiddle1`], index: bones[`${side}HandIndex1`], pinky: bones[`${side}HandPinky1`] };
-  });
   const rootQuat = new THREE.Quaternion();
+  root.getWorldQuaternion(rootQuat);
+  const hasFingers = Boolean(bones.LeftHandMiddle1 && bones.LeftHandIndex1 && bones.LeftHandPinky1);
+  SIDES.forEach((side) => {
+    const hand = bones[`${side}Hand`];
+    if (hasFingers) {
+      hand.userData.palm = { middle: bones[`${side}HandMiddle1`], index: bones[`${side}HandIndex1`], pinky: bones[`${side}HandPinky1`] };
+    } else {
+      // A-pose rest: palms face the body. Store that normal in the hand bone's own frame.
+      const normal = new THREE.Vector3(side === 'Left' ? -1 : 1, 0, 0).applyQuaternion(rootQuat);
+      hand.userData.palmLocal = normal.applyQuaternion(hand.getWorldQuaternion(new THREE.Quaternion()).invert());
+    }
+  });
   const rootInv = new THREE.Matrix4();
   const toLocal = (object, out) => {
     rootInv.copy(root.matrixWorld).invert();
@@ -117,9 +132,9 @@ export function createHumanRig(root) {
     ankleY: p('LeftFoot').y,
     shoulderY: p('LeftArm').y,
     headY: p('Head').y,
+    hand: 0.075,
   };
   // Feet keep their rest orientation relative to the character (flat on the floor).
-  root.getWorldQuaternion(rootQuat);
   const footRest = {};
   SIDES.forEach((side) => {
     const q = new THREE.Quaternion();
@@ -150,6 +165,7 @@ export function createHumanRig(root) {
   }
 
   function curl(side, amount, thumb = amount * 0.6) {
+    if (!hasFingers) return;
     FINGERS.forEach((finger, index) => {
       for (let joint = 1; joint <= 3; joint += 1) {
         const bone = bones[`${side}Hand${finger}${joint}`];
@@ -254,12 +270,34 @@ export function createHumanRig(root) {
     }
   }
 
-  // Where a bone is in root space (e.g. to attach the mug to the left hand).
+  // Where a bone is in world space.
   function boneWorld(name, out) {
     return worldPos(bones[name], out);
   }
 
-  return { bones, measure, reset, apply, snapshot, capture, blendTo, boneWorld, list };
+  // Centre of the grip (where a held object's handle sits), world space. Rigs without fingers use a point a few
+  // centimetres past the wrist along the forearm.
+  function gripWorld(side, out) {
+    const hand = bones[`${side}Hand`];
+    const middle = bones[`${side}HandMiddle1`];
+    worldPos(hand, out);
+    if (middle) return out.lerp(worldPos(middle, _a), 0.65);
+    _a.subVectors(out, worldPos(bones[`${side}ForeArm`], _b)).normalize();
+    return out.addScaledVector(_a, measure.hand);
+  }
+  // Palm normal (world space) of a hand.
+  function palmWorld(side, out) {
+    const hand = bones[`${side}Hand`];
+    if (hand.userData.palmLocal) return out.copy(hand.userData.palmLocal).applyQuaternion(hand.getWorldQuaternion(_hq)).normalize();
+    const bonesPalm = hand.userData.palm;
+    const wrist = worldPos(hand, _b);
+    _f.subVectors(worldPos(bonesPalm.middle, _c), wrist);
+    const across = _d.subVectors(worldPos(bonesPalm.index, _d), worldPos(bonesPalm.pinky, _n));
+    if (side === 'Left') out.crossVectors(_f, across); else out.crossVectors(across, _f);
+    return out.normalize();
+  }
+
+  return { bones, measure, reset, apply, snapshot, capture, blendTo, boneWorld, gripWorld, palmWorld, list, hasFingers };
 }
 
 const ALL = { body: true, armL: true, armR: true, legs: true };
