@@ -2,12 +2,11 @@
 
 import { useEffect, useState } from 'react';
 
-// Rendered in the static HTML so the greeting is the first thing visitors see.
-// The 3D box pops in after it once the scene has loaded. The tour announces stop changes with a
-// `tour:step` event; the greeting hides as soon as the tour leaves the first stop.
+// Keep the greeting in the initial HTML. The heavy 3D experience is mounted only
+// after the visitor chooses to enter or starts scrolling/swiping.
 const words = 'Hi, nice to meet you! I’m Jazz.'.split(' ');
 
-export default function WelcomeIntro() {
+export default function WelcomeIntro({ onStart }) {
   const [hidden, setHidden] = useState(false);
   const [coarse, setCoarse] = useState(false);
 
@@ -28,7 +27,10 @@ export default function WelcomeIntro() {
     };
   }, []);
 
-  const openBox = () => window.dispatchEvent(new CustomEvent('tour:go', { detail: { index: 1 } }));
+  const openBox = () => {
+    if (onStart) onStart();
+    else window.dispatchEvent(new CustomEvent('tour:go', { detail: { index: 1 } }));
+  };
 
   return (
     <header className={`box-tour-welcome${hidden ? ' is-hidden' : ''}`} aria-hidden={hidden}>
