@@ -2580,7 +2580,7 @@ function TourProgress({ step, travel, onStep }) {
   );
 }
 
-export default function ScrollRoomPortfolio() {
+export default function ScrollRoomPortfolio({ startAt = 0 }) {
   const progressRef = useRef({ target: 0, smooth: 0 });
   const [phase, setPhase] = useState('intro');
   const [projectIndex, setProjectIndex] = useState(0);
@@ -2649,6 +2649,10 @@ export default function ScrollRoomPortfolio() {
     const index = STEPS.findIndex((item) => item.id === id);
     if (index >= 0) goToStep(index);
   }, [goToStep]);
+
+  useEffect(() => {
+    if (startAt > 0) goToStep(startAt);
+  }, [startAt, goToStep]);
   const stepBy = useCallback((direction) => goToStep(tourRef.current.to + direction), [goToStep]);
 
   // The stop the tour is at or heading to, readable from inside the 3D scene without re-rendering it.
