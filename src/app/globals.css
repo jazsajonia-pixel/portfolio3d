@@ -16,6 +16,9 @@ button, a { -webkit-tap-highlight-color: transparent; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; transition-duration: .01ms !important; } }
 
 
+.box-tour-shell { min-height: 100svh; background: #e9dccb; }
+.box-tour-loading { position: fixed; z-index: 40; inset: 0; display: grid; place-items: center; padding: 24px; background: #e9dccb; color: #23201d; font: 500 14px/1.5 'Space Grotesk', sans-serif; }
+
 /* Box-opening room tour (home page). Warm paper UI over the miniature room. */
 .box-tour-page { --tour-ink: #23201d; --tour-muted: #6b6058; --tour-paper: #fbf8f3; --tour-accent: #c4572e; --tour-soft: #f1ebe2; --tour-glass: rgba(251, 248, 243, .82); position: relative; height: 100svh; overflow: hidden; background: #e9dccb; color: var(--tour-ink); color-scheme: light; }
 .box-tour-stage { position: fixed; z-index: 0; inset: 0; touch-action: pan-y; }
